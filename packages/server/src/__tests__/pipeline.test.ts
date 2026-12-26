@@ -163,6 +163,7 @@ describe('Feishu markdown converter & command parser', () => {
         description: '返回版本和状态',
       },
     );
+    assert.deepEqual(parseTelegramCommand('/req@my_sdlc_bot', 'my_sdlc_bot'), { type: 'help' });
     assert.deepEqual(parseTelegramCommand('/status@my_sdlc_bot', 'my_sdlc_bot'), { type: 'status' });
     assert.deepEqual(parseTelegramCommand('/docs REQ-2026-001'), { type: 'docs', reqCode: 'REQ-2026-001' });
     assert.deepEqual(parseTelegramCommand('/reject REQ-2026-002 补齐异常单测'), {

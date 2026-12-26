@@ -117,7 +117,11 @@ export function parseTelegramCommand(rawText: string, botUsername?: string | nul
     };
   }
 
-  const reqMatch = text.match(/^(?:\/req|提需求|新建需求|需求)\s*[:：]?\s*([\s\S]+)$/i);
+  if (/^(\/req|提需求|新建需求|需求|\/docs|\/approve|\/reject)\s*[:：]?$/i.test(text)) {
+    return { type: 'help' };
+  }
+
+  const reqMatch = text.match(/^(?:\/req|提需求|新建需求|需求)(?:\s*[:：]\s*|\s+)([\s\S]+)$/i);
   const body = reqMatch ? reqMatch[1].trim() : text;
   const parts = body.split(/\s*[|｜\n]\s*/);
   const title = (parts[0] || body).trim().slice(0, 120);
