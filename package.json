@@ -1,0 +1,23 @@
+{
+  "name": "agent-sdlc",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Multi-agent closed-loop SDLC workbench with Git worktrees, Coding Agent CLI adapters, Feishu bot & Docx/Wiki sync",
+  "type": "module",
+  "workspaces": [
+    "packages/shared",
+    "packages/server",
+    "packages/web"
+  ],
+  "scripts": {
+    "dev:server": "npm --workspace=@agent-sdlc/server run dev",
+    "dev:web": "npm --workspace=@agent-sdlc/web run dev",
+    "build": "npm --workspace=@agent-sdlc/shared run build && npm --workspace=@agent-sdlc/server run build && npm --workspace=@agent-sdlc/web run build",
+    "typecheck": "npm --workspace=@agent-sdlc/shared run typecheck && npm --workspace=@agent-sdlc/server run typecheck && npm --workspace=@agent-sdlc/web run typecheck",
+    "test": "npm --workspace=@agent-sdlc/server run test",
+    "start": "npm --workspace=@agent-sdlc/server run start"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

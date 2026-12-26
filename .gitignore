@@ -1,0 +1,10 @@
+node_modules/
+dist/
+data/*.db
+data/*.db-wal
+data/*.db-shm
+.env
+.agent-sdlc-worktrees/
+/demo-repo/
+*.log
+.DS_Store
