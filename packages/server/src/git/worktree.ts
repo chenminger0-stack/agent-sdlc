@@ -248,6 +248,28 @@ export function writeRepoDoc(cwd: string, relativePath: string, content: string)
   return fullPath;
 }
 
+export async function pushBranchIfRemoteExists(
+  repoPath: string,
+  branchName: string,
+): Promise<{ pushed: boolean; note: string }> {
+  try {
+    const remoteUrl = await git(repoPath, ['remote', 'get-url', 'origin']);
+    if (!remoteUrl) {
+      return { pushed: false, note: '未配置 origin 远端，跳过自动推送' };
+    }
+  } catch {
+    return { pushed: false, note: '未配置 origin 远端，跳过自动推送' };
+  }
+
+  try {
+    await git(repoPath, ['push', 'origin', branchName]);
+    return { pushed: true, note: `已自动推送 ${branchName} 至 origin` };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { pushed: false, note: `推送 ${branchName} 失败（本地已合并）：${msg.slice(0, 180)}` };
+  }
+}
+
 export function readRepoDoc(cwd: string, relativePath: string): string | null {
   const fullPath = path.join(cwd, relativePath);
   if (!fs.existsSync(fullPath)) return null;

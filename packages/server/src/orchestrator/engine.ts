@@ -28,6 +28,7 @@ import {
   listRepoFiles,
   mergeAndCleanupWorktree,
   mergeBranchIntoWorktree,
+  pushBranchIfRemoteExists,
 } from '../git/worktree.js';
 import type { RunnerRegistry } from '../runners/registry.js';
 import { DocManager } from './docManager.js';
@@ -869,7 +870,19 @@ export class AgentSdlcEngine {
       await this.feishuSyncHook.syncRequirementDocs(req.id).catch(() => undefined);
     }
 
+    const pushRes = await pushBranchIfRemoteExists(project.repoPath, project.baseBranch);
+
     const latest = this.repo.getRequirement(req.id) ?? req;
+    const updatedPr =
+      pushRes.pushed && latest.metadata.githubPr?.url
+        ? {
+            ...latest.metadata.githubPr,
+            status: 'MERGED' as const,
+            note: `${latest.metadata.githubPr.note}；${pushRes.note}`,
+            updatedAt: new Date().toISOString(),
+          }
+        : latest.metadata.githubPr;
+
     this.updateReq(req.id, {
       stage: 'DONE',
       status: 'COMPLETED',
@@ -878,6 +891,8 @@ export class AgentSdlcEngine {
       metadata: {
         ...latest.metadata,
         ...(mergeCommit ? { mergeCommit } : {}),
+        ...(updatedPr ? { githubPr: updatedPr } : {}),
+        archivePushNote: pushRes.note,
       },
     });
   }
