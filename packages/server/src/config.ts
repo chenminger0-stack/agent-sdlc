@@ -25,6 +25,8 @@ export const ENV_CONFIG = {
   feishuAppId: process.env.FEISHU_APP_ID || '',
   feishuAppSecret: process.env.FEISHU_APP_SECRET || '',
   feishuDefaultChatId: process.env.FEISHU_DEFAULT_CHAT_ID || '',
+  feishuWebhookUrl: process.env.FEISHU_WEBHOOK_URL || '',
+  feishuWebhookSecret: process.env.FEISHU_WEBHOOK_SECRET || '',
   feishuDocFolderToken: process.env.FEISHU_DOC_FOLDER_TOKEN || '',
   feishuWikiSpaceId: process.env.FEISHU_WIKI_SPACE_ID || '',
   feishuWikiParentNodeToken: process.env.FEISHU_WIKI_PARENT_NODE_TOKEN || '',

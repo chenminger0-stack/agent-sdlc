@@ -272,7 +272,7 @@ describe('Full end-to-end closed-loop SDLC integration', () => {
       const repo = new SdlcRepository(db);
       const registry = new RunnerRegistry();
       const engine = new AgentSdlcEngine(repo, registry);
-      const docSync = new FeishuDocSyncService(repo);
+      const docSync = new FeishuDocSyncService(repo, { disableLiveClient: true });
       engine.setFeishuSyncHook(docSync);
 
       const project = repo.createProject({

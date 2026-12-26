@@ -399,6 +399,7 @@ export interface FeishuStatus {
   wsConnected: boolean;
   wsMode: 'live' | 'simulator';
   hasDefaultChatId: boolean;
+  hasWebhookUrl?: boolean;
   hasDocFolderToken: boolean;
   hasWikiSpaceId: boolean;
   requiredEvents: string[];

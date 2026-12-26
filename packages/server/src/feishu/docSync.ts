@@ -175,8 +175,11 @@ const SYNC_DOC_TYPES = new Set<DocType>(['PRD', 'RFC', 'DESIGN_REVIEW', 'CODE_RE
 export class FeishuDocSyncService {
   private client: Lark.Client | null = null;
 
-  constructor(private readonly repo: SdlcRepository) {
-    if (this.isConfigured()) {
+  constructor(
+    private readonly repo: SdlcRepository,
+    options?: { disableLiveClient?: boolean },
+  ) {
+    if (!options?.disableLiveClient && this.isConfigured()) {
       this.client = new Lark.Client({
         appId: ENV_CONFIG.feishuAppId,
         appSecret: ENV_CONFIG.feishuAppSecret,
@@ -273,7 +276,11 @@ export class FeishuDocSyncService {
       eventBus.emitEvent({ type: 'feishu:synced', requirementId: req.id, record });
       return record;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const msg =
+        rawMsg.includes('21001') || rawMsg.includes('platform policy')
+          ? '飞书平台策略拦截 (21001)：当前账号/租户无法签发 tenant_access_token，请切换到企业认证租户下的自建应用后再重试同步。'
+          : rawMsg;
       const record = this.repo.recordFeishuSync({
         requirementId: req.id,
         artifactId: artifact.id,

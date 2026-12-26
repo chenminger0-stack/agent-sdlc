@@ -198,10 +198,11 @@ export class FeishuBotService {
 
   getStatus(): FeishuStatus {
     return {
-      configured: this.isConfigured(),
+      configured: this.isConfigured() || Boolean(ENV_CONFIG.feishuWebhookUrl),
       wsConnected: this.wsConnected,
       wsMode: this.isConfigured() ? 'live' : 'simulator',
       hasDefaultChatId: Boolean(ENV_CONFIG.feishuDefaultChatId),
+      hasWebhookUrl: Boolean(ENV_CONFIG.feishuWebhookUrl),
       hasDocFolderToken: Boolean(ENV_CONFIG.feishuDocFolderToken),
       hasWikiSpaceId: Boolean(ENV_CONFIG.feishuWikiSpaceId),
       requiredEvents: FEISHU_REQUIRED_EVENTS,
@@ -235,29 +236,101 @@ export class FeishuBotService {
     );
   }
 
+  private buildWebhookSignPayload(): Record<string, string> {
+    if (!ENV_CONFIG.feishuWebhookSecret) return {};
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const stringToSign = `${timestamp}\n${ENV_CONFIG.feishuWebhookSecret}`;
+    const sign = crypto.createHmac('sha256', stringToSign).update('').digest('base64');
+    return { timestamp, sign };
+  }
+
+  private async postToWebhook(payload: Record<string, unknown>): Promise<boolean> {
+    if (!ENV_CONFIG.feishuWebhookUrl) return false;
+    try {
+      const body = { ...this.buildWebhookSignPayload(), ...payload };
+      const res = await fetch(ENV_CONFIG.feishuWebhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const json = (await res.json().catch(() => ({}))) as { code?: number; StatusCode?: number; msg?: string };
+      const code = json.code ?? json.StatusCode ?? (res.ok ? 0 : res.status);
+      if (code !== 0) {
+        this.lastError = `飞书 Webhook 推送失败 (code=${code}): ${json.msg || res.statusText}`;
+        return false;
+      }
+      return true;
+    } catch (err) {
+      this.lastError = `飞书 Webhook 推送异常: ${err instanceof Error ? err.message : String(err)}`;
+      return false;
+    }
+  }
+
+  private formatFeishuApiError(err: unknown): string {
+    const raw = err instanceof Error ? err.message : String(err);
+    if (raw.includes('21001') || raw.includes('platform policy')) {
+      return '飞书平台策略拦截 (21001)：个人/豆包账号或未认证租户无法签发 tenant_access_token；可切换企业认证自建应用，或配置 FEISHU_WEBHOOK_URL 直接推送群卡片。';
+    }
+    return raw;
+  }
+
+  private async sendTextToChat(chatId: string | null, text: string): Promise<void> {
+    if (this.apiClient && chatId) {
+      try {
+        await this.apiClient.im.message.create({
+          params: { receive_id_type: 'chat_id' },
+          data: {
+            receive_id: chatId,
+            msg_type: 'text',
+            content: JSON.stringify({ text }),
+          },
+        });
+        return;
+      } catch (err) {
+        this.lastError = this.formatFeishuApiError(err);
+      }
+    }
+    if (ENV_CONFIG.feishuWebhookUrl) {
+      await this.postToWebhook({
+        msg_type: 'text',
+        content: { text },
+      });
+    }
+  }
+
   private async sendCardToChat(chatId: string | null, card: Record<string, unknown>, reqId: string | null, summaryText: string): Promise<void> {
+    let delivered = false;
+    if (this.apiClient && chatId) {
+      try {
+        await this.apiClient.im.message.create({
+          params: { receive_id_type: 'chat_id' },
+          data: {
+            receive_id: chatId,
+            msg_type: 'interactive',
+            content: JSON.stringify(card),
+          },
+        });
+        delivered = true;
+      } catch (err) {
+        this.lastError = this.formatFeishuApiError(err);
+      }
+    }
+
+    if (!delivered && ENV_CONFIG.feishuWebhookUrl) {
+      delivered = await this.postToWebhook({
+        msg_type: 'interactive',
+        card,
+      });
+    }
+
     this.recordMessage({
       direction: 'outbound',
       sender: 'Agent 闭环助手',
       text: summaryText,
       requirementId: reqId,
       card,
-      simulated: !this.apiClient || !chatId,
+      simulated: !delivered,
     });
-
-    if (!this.apiClient || !chatId) return;
-    try {
-      await this.apiClient.im.message.create({
-        params: { receive_id_type: 'chat_id' },
-        data: {
-          receive_id: chatId,
-          msg_type: 'interactive',
-          content: JSON.stringify(card),
-        },
-      });
-    } catch (err) {
-      this.lastError = err instanceof Error ? err.message : String(err);
-    }
   }
 
   private subscribeToPipelineEvents(): void {
@@ -305,6 +378,9 @@ export class FeishuBotService {
         '• 通过 <REQ-编号> [备注]',
         '• 打回 <REQ-编号> <修改意见>',
       ].join('\n');
+      if (!params.simulated) {
+        await this.sendTextToChat(params.chatId || ENV_CONFIG.feishuDefaultChatId || null, replyText);
+      }
       this.recordMessage({
         direction: 'outbound',
         sender: 'Agent 闭环助手',
@@ -320,6 +396,9 @@ export class FeishuBotService {
       const replyText = reqs.length
         ? reqs.map((r) => `• [${r.code}] ${r.title} — ${STAGE_LABELS[r.stage]} (${r.status})`).join('\n')
         : '当前暂无需求单，可发送「提需求 标题 | 描述」启动闭环。';
+      if (!params.simulated) {
+        await this.sendTextToChat(params.chatId || ENV_CONFIG.feishuDefaultChatId || null, replyText);
+      }
       this.recordMessage({
         direction: 'outbound',
         sender: 'Agent 闭环助手',
@@ -334,6 +413,9 @@ export class FeishuBotService {
       const req = this.repo.getRequirement(cmd.reqCode);
       if (!req) {
         const replyText = `未找到需求单 ${cmd.reqCode}`;
+        if (!params.simulated) {
+          await this.sendTextToChat(params.chatId || ENV_CONFIG.feishuDefaultChatId || null, replyText);
+        }
         this.recordMessage({
           direction: 'outbound',
           sender: 'Agent 闭环助手',
@@ -346,6 +428,9 @@ export class FeishuBotService {
       const pending = this.repo.getPendingGate(req.id);
       if (!pending) {
         const replyText = `[${req.code}] 当前没有待处理的人工卡点（当前阶段：${STAGE_LABELS[req.stage]}）。`;
+        if (!params.simulated) {
+          await this.sendTextToChat(params.chatId || ENV_CONFIG.feishuDefaultChatId || null, replyText);
+        }
         this.recordMessage({
           direction: 'outbound',
           sender: 'Agent 闭环助手',
@@ -367,6 +452,9 @@ export class FeishuBotService {
         cmd.decision === 'APPROVE'
           ? `已通过 [${req.code}] 审批，流水线继续流转。`
           : `已打回 [${req.code}]，意见：${cmd.comment}`;
+      if (!params.simulated) {
+        await this.sendTextToChat(params.chatId || ENV_CONFIG.feishuDefaultChatId || null, replyText);
+      }
       return { replyText, requirement: res.requirement };
     }
 
