@@ -15,6 +15,11 @@ import { buildClaudeArgs } from '../runners/claudeRunner.js';
 import { buildCodexArgs } from '../runners/codexRunner.js';
 import { buildGeminiArgs } from '../runners/geminiRunner.js';
 import { RunnerRegistry } from '../runners/registry.js';
+import {
+  escapeTelegramHtml,
+  parseTelegramCallbackData,
+  parseTelegramCommand,
+} from '../telegram/bot.js';
 
 function createTempGitRepo(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-sdlc-test-repo-'));
@@ -147,6 +152,35 @@ describe('Feishu markdown converter & command parser', () => {
     assert.equal((truncated.match(/`/g) || []).length % 2, 0);
     assert.equal((truncated.match(/\*\*/g) || []).length % 2, 0);
     assert.ok(truncated.endsWith('…'));
+  });
+
+  it('parses Telegram slash commands, group @mentions, callback payloads, and escapes HTML', () => {
+    assert.deepEqual(
+      parseTelegramCommand('/req@my_sdlc_bot 健康检查接口 | 返回版本和状态', 'my_sdlc_bot'),
+      {
+        type: 'create_req',
+        title: '健康检查接口',
+        description: '返回版本和状态',
+      },
+    );
+    assert.deepEqual(parseTelegramCommand('/status@my_sdlc_bot', 'my_sdlc_bot'), { type: 'status' });
+    assert.deepEqual(parseTelegramCommand('/docs REQ-2026-001'), { type: 'docs', reqCode: 'REQ-2026-001' });
+    assert.deepEqual(parseTelegramCommand('/reject REQ-2026-002 补齐异常单测'), {
+      type: 'gate',
+      reqCode: 'REQ-2026-002',
+      decision: 'REJECT',
+      comment: '补齐异常单测',
+    });
+    assert.deepEqual(parseTelegramCallbackData('gate:A:gate_abc123'), {
+      type: 'gate',
+      decision: 'APPROVE',
+      gateId: 'gate_abc123',
+    });
+    assert.deepEqual(parseTelegramCallbackData('doc:req_xyz789'), {
+      type: 'doc',
+      reqId: 'req_xyz789',
+    });
+    assert.equal(escapeTelegramHtml('<script>&"ok"'), '&lt;script&gt;&amp;"ok"');
   });
 });
 

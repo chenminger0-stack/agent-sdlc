@@ -9,6 +9,7 @@ import type {
   RequirementSummary,
   RunnerHealthStatus,
   SseEvent,
+  TelegramStatus,
 } from '@agent-sdlc/shared';
 import { api } from './api';
 import { AgentsConfigView } from './components/AgentsConfigView';
@@ -32,6 +33,7 @@ export default function App() {
   const [agentsConfig, setAgentsConfig] = useState<AgentsConfigFile | null>(null);
   const [runners, setRunners] = useState<RunnerHealthStatus[]>([]);
   const [feishuStatus, setFeishuStatus] = useState<FeishuStatus | null>(null);
+  const [telegramStatus, setTelegramStatus] = useState<TelegramStatus | null>(null);
   const [allArtifacts, setAllArtifacts] = useState<ArtifactDoc[]>([]);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [sseConnected, setSseConnected] = useState(false);
@@ -42,14 +44,16 @@ export default function App() {
 
   const refreshLists = useCallback(async (projId?: string) => {
     const pid = projId !== undefined ? projId : selectedProjectId;
-    const [reqRes, artRes, feishuRes] = await Promise.all([
+    const [reqRes, artRes, feishuRes, telegramRes] = await Promise.all([
       api.listRequirements(pid || undefined),
       api.listArtifacts(pid || undefined),
       api.getFeishuStatus(),
+      api.getTelegramStatus(),
     ]);
     setRequirements(reqRes.requirements);
     setAllArtifacts(artRes.artifacts);
     setFeishuStatus(feishuRes);
+    setTelegramStatus(telegramRes);
   }, [selectedProjectId]);
 
   const refreshDetail = useCallback(async (id: string) => {
@@ -294,6 +298,7 @@ export default function App() {
         ) : activeTab === 'feishu' && feishuStatus ? (
           <FeishuHubView
             status={feishuStatus}
+            telegramStatus={telegramStatus}
             projects={projects}
             selectedProjectId={selectedProjectId}
             onSimulateMessage={handleSimulateFeishuMessage}

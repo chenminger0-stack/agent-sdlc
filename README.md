@@ -55,6 +55,24 @@ npm start
 
 建议搭配方式：架构师与独立 Code Review 用 Claude，隔离开发用 Codex 或 Claude，日常调试流程用 `mock`。
 
+## 接入 Telegram Bot（推荐：30 秒零审核接入）
+
+无需企业认证、无需公网域名，基于 Telegram `getUpdates` 长轮询，支持私聊/群聊提需求与真实 **Inline 审批按钮（✅ 通过 / ❌ 打回 / 📄 查看文档摘要）**。
+
+1. 在 Telegram 中找到 `@BotFather`，发送 `/newbot` 按提示命名，30 秒获得 `Bot Token`。
+2. 在 `.env` 中填入：
+   ```env
+   TELEGRAM_BOT_TOKEN=123456789:AAxxxxxx
+   # 可选：默认通知群/私聊 Chat ID、以及允许交互的 Chat ID 白名单（逗号分隔）
+   TELEGRAM_DEFAULT_CHAT_ID=
+   TELEGRAM_ALLOWED_CHAT_IDS=
+   ```
+3. 启动服务（`npm start`）后，直接私聊机器人或将其拉入研发群发送：
+   - `/req 支持 Webhook 签名校验 | 使用 HMAC-SHA256 验证请求签名`（私聊可直接发自然语言需求）
+   - `/status` — 查看所有需求单阶段
+   - `/docs REQ-2026-001` — 查看已沉淀文档摘要
+   - `/approve REQ-2026-001` / `/reject REQ-2026-001 补充边界单测`（也可直接点审批卡片按钮）
+
 ## 接入飞书群机器人与云文档 / 知识库
 
 本服务采用飞书开放平台 **WebSocket 长连接**，**不需要公网 IP、域名或内网穿透**，运行在内网开发机即可接收群消息与卡片按钮回调。

@@ -30,6 +30,12 @@ export const ENV_CONFIG = {
   feishuDocFolderToken: process.env.FEISHU_DOC_FOLDER_TOKEN || '',
   feishuWikiSpaceId: process.env.FEISHU_WIKI_SPACE_ID || '',
   feishuWikiParentNodeToken: process.env.FEISHU_WIKI_PARENT_NODE_TOKEN || '',
+  telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
+  telegramDefaultChatId: process.env.TELEGRAM_DEFAULT_CHAT_ID || '',
+  telegramAllowedChatIds: (process.env.TELEGRAM_ALLOWED_CHAT_IDS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
 };
 
 const REQUIRED_ROLES: AgentRole[] = [

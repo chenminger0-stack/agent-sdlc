@@ -11,6 +11,7 @@ import type {
   RequirementDetail,
   RequirementSummary,
   RunnerHealthStatus,
+  TelegramStatus,
 } from '@agent-sdlc/shared';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -125,5 +126,12 @@ export const api = {
     request<{ requirement: Requirement }>('/api/feishu/simulate/card', {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+
+  getTelegramStatus: () => request<TelegramStatus>('/api/telegram/status'),
+  sendTelegramTest: (chatId?: string) =>
+    request<{ ok: boolean; chatId: string }>('/api/telegram/test', {
+      method: 'POST',
+      body: JSON.stringify(chatId ? { chatId } : {}),
     }),
 };

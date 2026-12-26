@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { CheckCircle2, Send, ShieldAlert } from 'lucide-react';
-import type { FeishuStatus, Project } from '@agent-sdlc/shared';
+import type { FeishuStatus, Project, TelegramStatus } from '@agent-sdlc/shared';
 import { formatDateTime } from '../utils/markdown';
 
 interface FeishuHubViewProps {
   status: FeishuStatus;
+  telegramStatus?: TelegramStatus | null;
   projects: Project[];
   selectedProjectId: string;
   onSimulateMessage: (payload: {
@@ -17,6 +18,7 @@ interface FeishuHubViewProps {
 
 export function FeishuHubView({
   status,
+  telegramStatus,
   projects,
   selectedProjectId,
   onSimulateMessage,
@@ -49,21 +51,65 @@ export function FeishuHubView({
     <>
       <header className="page-header">
         <div>
-          <h1 className="page-title">飞书群机器人与云文档协同</h1>
+          <h1 className="page-title">机器人协同中心（Telegram / 飞书）</h1>
           <p className="page-desc">
-            基于飞书开放平台 WebSocket 长连接，无需公网域名或内网穿透即可在群内提需求、点卡片审批，并同步沉淀到飞书云文档 / 知识库。
+            支持 Telegram Bot（30 秒零审核长轮询，带交互审批按钮）与飞书长连接 / 自定义 Webhook，无需公网域名即可在群内提需求、点审批并沉淀文档。
           </p>
         </div>
-        <div className="header-actions">
+        <div className="header-actions" style={{ display: 'flex', gap: 8 }}>
+          <span className={`tag ${telegramStatus?.polling ? 'tag-green' : 'tag-amber'}`}>
+            {telegramStatus?.polling
+              ? `Telegram 在线 (@${telegramStatus.botUsername || 'bot'})`
+              : 'Telegram 未配置'}
+          </span>
           <span className={`tag ${status.wsConnected ? 'tag-green' : 'tag-amber'}`}>
-            {status.wsConnected ? '长连接在线' : '模拟器模式（未配置凭据）'}
+            {status.wsConnected ? '飞书长连接在线' : '飞书模拟器模式'}
           </span>
         </div>
       </header>
 
       <div className="page-body">
         {error && <div className="alert alert-error">{error}</div>}
+        {telegramStatus?.lastError && (
+          <div className="alert alert-error">Telegram 告警：{telegramStatus.lastError}</div>
+        )}
         {status.lastError && <div className="alert alert-error">飞书连接告警：{status.lastError}</div>}
+
+        <section className="panel" style={{ marginBottom: 18 }} aria-label="Telegram 机器人状态">
+          <div className="panel-head">
+            <h2 className="panel-title">Telegram Bot（推荐：30 秒零审核接入）</h2>
+            <span className={`tag ${telegramStatus?.polling ? 'tag-green' : 'tag-amber'}`}>
+              {telegramStatus?.polling ? 'Long Polling 运行中' : '等待配置 TELEGRAM_BOT_TOKEN'}
+            </span>
+          </div>
+          <div style={{ padding: '12px 16px', fontSize: 13, lineHeight: 1.7 }}>
+            {telegramStatus?.polling ? (
+              <div>
+                <div>
+                  已连接机器人：<strong>{telegramStatus.botName}</strong>{' '}
+                  {telegramStatus.botUsername && <code>@{telegramStatus.botUsername}</code>}
+                </div>
+                <div style={{ color: 'var(--text-muted)', marginTop: 4 }}>
+                  支持私聊直接发需求或在群里使用 <code>/req 标题 | 描述</code>、<code>/status</code>、<code>/docs REQ-xxx</code>，卡点自动弹出 <strong>✅ 通过 / ❌ 打回</strong> 内联按钮。
+                </div>
+                {telegramStatus.recentMessages.length > 0 && (
+                  <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {telegramStatus.recentMessages.slice(0, 5).map((m) => (
+                      <div key={m.id} style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                        <strong>[{m.direction === 'inbound' ? '收到' : '发送'}]</strong> {m.sender}：{m.text}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div style={{ color: 'var(--text-secondary)' }}>
+                在 Telegram 中搜索 <code>@BotFather</code> 发送 <code>/newbot</code>，30 秒获得 Token 后配置环境变量{' '}
+                <code>TELEGRAM_BOT_TOKEN</code> 并重启即可免审核上线，支持私聊/群聊提需求与一键按钮审批。
+              </div>
+            )}
+          </div>
+        </section>
 
         <div className="two-col" style={{ marginBottom: 18 }}>
           {/* Interactive Feishu Group Simulator */}

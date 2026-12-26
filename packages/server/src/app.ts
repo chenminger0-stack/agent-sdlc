@@ -16,13 +16,16 @@ import { registerGitHubRoutes } from './routes/github.js';
 import { registerProjectRoutes } from './routes/projects.js';
 import { registerRequirementRoutes } from './routes/requirements.js';
 import { registerStreamRoutes } from './routes/stream.js';
+import { registerTelegramRoutes } from './routes/telegram.js';
 import { RunnerRegistry } from './runners/registry.js';
+import { TelegramBotService } from './telegram/bot.js';
 
 export interface ServerContext {
   app: FastifyInstance;
   repo: SdlcRepository;
   engine: AgentSdlcEngine;
   feishuBot: FeishuBotService;
+  telegramBot: TelegramBotService;
   docSync: FeishuDocSyncService;
   registry: RunnerRegistry;
 }
@@ -39,6 +42,7 @@ export async function createServerContext(options?: {
   const docSync = new FeishuDocSyncService(repo);
   engine.setFeishuSyncHook(docSync);
   const feishuBot = new FeishuBotService(repo, engine, docSync);
+  const telegramBot = new TelegramBotService(repo, engine);
 
   if (options?.seedDemoRepo !== false) {
     await ensureDemoRepoFromTemplate(ENV_CONFIG.demoRepoPath, ENV_CONFIG.demoRepoTemplatePath);
@@ -59,6 +63,7 @@ export async function createServerContext(options?: {
     status: 'ok',
     service: 'agent-sdlc',
     feishuConfigured: feishuBot.isConfigured(),
+    telegramConfigured: telegramBot.isConfigured(),
     timestamp: new Date().toISOString(),
   }));
 
@@ -66,6 +71,7 @@ export async function createServerContext(options?: {
   registerRequirementRoutes(app, { repo, engine, feishuBot, docSync });
   registerAgentRoutes(app, registry);
   registerFeishuRoutes(app, feishuBot);
+  registerTelegramRoutes(app, telegramBot);
   registerGitHubRoutes(app, repo);
   registerStreamRoutes(app);
 
@@ -86,5 +92,5 @@ export async function createServerContext(options?: {
     });
   }
 
-  return { app, repo, engine, feishuBot, docSync, registry };
+  return { app, repo, engine, feishuBot, telegramBot, docSync, registry };
 }

@@ -33,7 +33,7 @@ export type GateStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
 export type GateDecision = 'APPROVE' | 'REJECT';
 
-export type GateSource = 'web' | 'feishu' | 'api';
+export type GateSource = 'web' | 'feishu' | 'telegram' | 'api';
 
 export type DocType =
   | 'PRD'
@@ -159,6 +159,7 @@ export interface RequirementMetadata {
   mergeCommit?: string;
   githubPr?: GitHubPrInfo;
   lastError?: string;
+  telegramChatId?: string;
   lastFeishuCardPreview?: Record<string, unknown>;
   [key: string]: unknown;
 }
@@ -409,6 +410,28 @@ export interface FeishuStatus {
   lastError: string | null;
 }
 
+export interface TelegramMessageLog {
+  id: string;
+  direction: 'inbound' | 'outbound';
+  sender: string;
+  chatId: string | null;
+  text: string;
+  requirementId: string | null;
+  simulated: boolean;
+  createdAt: string;
+}
+
+export interface TelegramStatus {
+  configured: boolean;
+  polling: boolean;
+  botUsername: string | null;
+  botName: string | null;
+  hasDefaultChatId: boolean;
+  allowedChatCount: number;
+  recentMessages: TelegramMessageLog[];
+  lastError: string | null;
+}
+
 export type SseEvent =
   | { type: 'connected'; timestamp: string }
   | { type: 'ping'; timestamp: string }
@@ -421,4 +444,5 @@ export type SseEvent =
   | { type: 'gate:decided'; requirementId: string; gate: ReviewGate }
   | { type: 'artifact:saved'; requirementId: string; artifact: ArtifactDoc }
   | { type: 'feishu:synced'; requirementId: string; record: FeishuSyncRecord }
-  | { type: 'feishu:message'; requirementId: string | null; message: FeishuMessageLog };
+  | { type: 'feishu:message'; requirementId: string | null; message: FeishuMessageLog }
+  | { type: 'telegram:message'; requirementId: string | null; message: TelegramMessageLog };
