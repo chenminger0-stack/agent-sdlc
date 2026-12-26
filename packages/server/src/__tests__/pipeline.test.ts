@@ -11,9 +11,19 @@ import { markdownToFeishuBlocks, FeishuDocSyncService } from '../feishu/docSync.
 import { parseFeishuCommand } from '../feishu/bot.js';
 import { buildPrBody, parseGitHubRemoteUrl } from '../git/githubPr.js';
 import { AgentSdlcEngine, parseCrVerdict, parseSubtasksFromRfc } from '../orchestrator/engine.js';
+import {
+  mergeDeltaSpecContent,
+  validateOpenSpecChange,
+} from '../openspec/manager.js';
+import {
+  mergeAndFinalizeCrReport,
+  parseUnifiedDiffAddedLines,
+  scanDiffDeterministically,
+} from '../review/openCodeReview.js';
 import { buildClaudeArgs } from '../runners/claudeRunner.js';
 import { buildCodexArgs } from '../runners/codexRunner.js';
 import { buildGeminiArgs } from '../runners/geminiRunner.js';
+import { buildOcrArgs } from '../runners/ocrRunner.js';
 import { RunnerRegistry } from '../runners/registry.js';
 import {
   escapeTelegramHtml,
@@ -295,6 +305,228 @@ describe('Subtask parser & GitHub PR helpers', () => {
   });
 });
 
+describe('OpenSpec SDD validation & delta merge', () => {
+  it('validates well-formed OpenSpec change and rejects malformed delta spec', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-sdlc-openspec-test-'));
+    try {
+      const changeId = 'req-2026-001-rate-limit';
+      const cap = 'rate-limit';
+      const base = path.join(tmp, 'openspec/changes', changeId);
+      fs.mkdirSync(path.join(base, 'specs', cap), { recursive: true });
+      fs.writeFileSync(path.join(base, '.openspec.yaml'), 'schema: spec-driven\ncreated: 2026-12-26\n');
+      fs.writeFileSync(
+        path.join(base, 'proposal.md'),
+        '# Proposal\n## Why\nbecause\n## What Changes\n- add\n## Capabilities\n### New Capabilities\n- `rate-limit`: desc\n## Impact\nlow\n',
+      );
+      fs.writeFileSync(
+        path.join(base, 'specs', cap, 'spec.md'),
+        '# Spec Delta\n## Purpose\nRate limit requests safely.\n## ADDED Requirements\n### Requirement: Limit\nSHALL limit.\n#### Scenario: Over quota\n- **WHEN** over quota\n- **THEN** return 429\n',
+      );
+      fs.writeFileSync(
+        path.join(base, 'design.md'),
+        '# Design\n## Context\nc\n## Goals / Non-Goals\ng\n## Decisions\nd\n## Risks / Trade-offs\nr\n',
+      );
+      fs.writeFileSync(path.join(base, 'tasks.md'), '# Tasks\n- [x] 1.1 Done\n- [ ] 1.2 Todo\n');
+
+      const okRes = validateOpenSpecChange(tmp, changeId, cap);
+      assert.equal(okRes.valid, true, `Expected valid OpenSpec change, got: ${okRes.errors.join(', ')}`);
+      assert.equal(okRes.tasksTotal, 2);
+      assert.equal(okRes.tasksCompleted, 1);
+
+      fs.writeFileSync(path.join(base, 'specs', cap, 'spec.md'), '# Spec Delta\n## ADDED Requirements\n### Requirement: Broken\n');
+      const badRes = validateOpenSpecChange(tmp, changeId, cap);
+      assert.equal(badRes.valid, false);
+      assert.ok(badRes.errors.some((e) => e.includes('WHEN') || e.includes('Scenario')));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('merges ADDED, MODIFIED, and REMOVED requirements idempotently', () => {
+    const initial = mergeDeltaSpecContent(
+      null,
+      `# Spec Delta
+## Purpose
+Manage retries.
+## ADDED Requirements
+### Requirement: Backoff
+Initial backoff rule.
+#### Scenario: Default
+- **WHEN** fails
+- **THEN** wait 100ms
+
+### Requirement: Legacy Flag
+Old rule.
+`,
+      'http-retry',
+    );
+    assert.ok(initial.includes('# http-retry Specification'));
+    assert.ok(initial.includes('### Requirement: Backoff'));
+    assert.ok(initial.includes('### Requirement: Legacy Flag'));
+
+    const updated = mergeDeltaSpecContent(
+      initial,
+      `# Spec Delta
+## MODIFIED Requirements
+### Requirement: Backoff
+Updated exponential backoff rule.
+#### Scenario: Cap
+- **WHEN** exceeds max
+- **THEN** throw RangeError
+
+## REMOVED Requirements
+### Requirement: Legacy Flag
+
+## ADDED Requirements
+### Requirement: Jitter
+Add jitter.
+`,
+      'http-retry',
+    );
+    assert.ok(updated.includes('Updated exponential backoff rule.'));
+    assert.ok(!updated.includes('Initial backoff rule.'));
+    assert.ok(!updated.includes('### Requirement: Legacy Flag'));
+    assert.ok(updated.includes('### Requirement: Jitter'));
+  });
+});
+
+describe('Alibaba Open Code Review hybrid engine', () => {
+  it('parses unified diff added line numbers accurately across hunks', () => {
+    const diff = [
+      'diff --git a/src/app.mjs b/src/app.mjs',
+      'index 111..222 100644',
+      '--- a/src/app.mjs',
+      '+++ b/src/app.mjs',
+      '@@ -1,3 +1,4 @@',
+      ' const a = 1;',
+      '-const b = 2;',
+      '+const b = 3;',
+      '+const c = 4;',
+      '@@ -10,1 +11,2 @@',
+      ' export const ok = true;',
+      '+export const bad = eval("1");',
+    ].join('\n');
+    const added = parseUnifiedDiffAddedLines(diff);
+    assert.deepEqual(added, [
+      { path: 'src/app.mjs', lineNumber: 2, content: 'const b = 3;' },
+      { path: 'src/app.mjs', lineNumber: 3, content: 'const c = 4;' },
+      { path: 'src/app.mjs', lineNumber: 12, content: 'export const bad = eval("1");' },
+    ]);
+  });
+
+  it('detects critical/high/medium findings deterministically, ignores markdown, and enforces hard block', () => {
+    const fakeToken = ['ghp', '1234567890abcdefghij123456'].join('_');
+    const diff = [
+      'diff --git a/src/vuln.mjs b/src/vuln.mjs',
+      '--- /dev/null',
+      '+++ b/src/vuln.mjs',
+      '@@ -0,0 +1,6 @@',
+      '+export function run(x) {',
+      '+  return eval(x);',
+      `+  const tok = "${fakeToken}";`,
+      '+  const q = `SELECT * FROM users WHERE id = ${x}`;',
+      '+  try { return q + tok; } catch (e) {}',
+      '+}',
+      'diff --git a/docs/note.md b/docs/note.md',
+      '--- /dev/null',
+      '+++ b/docs/note.md',
+      '@@ -0,0 +1,1 @@',
+      '+Never use eval(x) in code.',
+    ].join('\n');
+
+    const findings = scanDiffDeterministically(diff);
+    assert.ok(findings.some((f) => f.rule === 'ocr/sec-no-eval' && f.severity === 'critical' && f.startLine === 2));
+    assert.ok(findings.some((f) => f.rule === 'ocr/sec-hardcoded-secret' && f.severity === 'critical' && f.startLine === 3));
+    assert.ok(findings.some((f) => f.rule === 'ocr/sec-sql-injection' && f.severity === 'high' && f.startLine === 4));
+    assert.ok(findings.some((f) => f.rule === 'ocr/bug-empty-catch' && f.severity === 'medium' && f.startLine === 5));
+    assert.ok(findings.every((f) => f.path !== 'docs/note.md'));
+
+    const finalized = mergeAndFinalizeCrReport({
+      preflight: {
+        engine: 'builtin-hybrid+agent',
+        ocrCliVersion: null,
+        mode: 'range',
+        totalFiles: 1,
+        reviewableFiles: [{ path: 'src/vuln.mjs', status: 'added', insertions: 6, deletions: 0 }],
+        excludedFiles: [],
+        ruleGroups: [{ groupId: 1, source: 'system', pattern: 'code-default', files: ['src/vuln.mjs'], rule: 'sec' }],
+        staticFindings: findings,
+        promptBlock: '',
+      },
+      agentOutput: '# Report\nLooks fine to me.\nVERDICT: APPROVED',
+      agentVerdict: 'APPROVED',
+      round: 1,
+    });
+
+    assert.equal(finalized.meta.hardBlocked, true);
+    assert.equal(finalized.verdict, 'CHANGES_REQUESTED');
+    assert.ok(finalized.finalMarkdown.includes('VERDICT: CHANGES_REQUESTED'));
+    assert.ok(finalized.finalMarkdown.includes('HARD BLOCK'));
+  });
+
+  it('buildOcrArgs emits standard ocr review agent JSON flags', () => {
+    const args = buildOcrArgs({
+      runId: 'r1',
+      requirement: {
+        id: 'req1',
+        code: 'REQ-2026-010',
+        projectId: 'p1',
+        title: 'Rate limit',
+        description: '',
+        stage: 'CODE_REVIEW',
+        status: 'RUNNING',
+        activeRole: 'code_reviewer',
+        source: 'web',
+        branchName: 'feat/req-2026-010',
+        worktreePath: '/tmp',
+        designRound: 1,
+        crRound: 1,
+        maxCrRounds: 3,
+        autoSyncFeishu: false,
+        feishuChatId: null,
+        feishuThreadId: null,
+        metadata: {},
+        createdAt: '',
+        updatedAt: '',
+        completedAt: null,
+      },
+      stage: 'CODE_REVIEW',
+      role: 'code_reviewer',
+      roleConfig: {
+        title: 'CR',
+        runner: 'ocr',
+        model: '',
+        readOnly: true,
+        timeoutMs: 60_000,
+        extraArgs: ['--concurrency', '2'],
+        systemPrompt: '',
+      },
+      cwd: '/tmp',
+      prompt: '',
+      readOnly: true,
+      round: 1,
+      baseBranch: 'main',
+      timeoutMs: 60_000,
+      onChunk: () => undefined,
+    });
+    assert.deepEqual(args, [
+      'review',
+      '--audience',
+      'agent',
+      '--from',
+      'main',
+      '--to',
+      'HEAD',
+      '--format',
+      'json',
+      '-b',
+      '[REQ-2026-010] Rate limit',
+      '--concurrency',
+      '2',
+    ]);
+  });
+});
+
 describe('Full end-to-end closed-loop SDLC integration', () => {
   it('runs intake -> design reject -> design approve -> parallel subtasks + CR reject/fix -> QA + auto-PR -> archive merge', async () => {
     process.env.MOCK_DELAY_MS = '0';
@@ -339,6 +571,15 @@ describe('Full end-to-end closed-loop SDLC integration', () => {
       assert.ok(fs.existsSync(path.join(cur.worktreePath, `docs/requirements/${req.code}/01-prd.md`)));
       assert.ok(fs.existsSync(path.join(cur.worktreePath, `docs/requirements/${req.code}/02-rfc.md`)));
       assert.ok(fs.existsSync(path.join(cur.worktreePath, `docs/requirements/${req.code}/03-review.md`)));
+      // Verify OpenSpec change directory & validation at DESIGN_REVIEW
+      assert.ok(cur.metadata.openSpec, 'Expected metadata.openSpec to be populated during DESIGN');
+      assert.equal(cur.metadata.openSpec.valid, true, `OpenSpec validation failed: ${cur.metadata.openSpec.validationErrors.join('; ')}`);
+      const openSpecDir = path.join(cur.worktreePath, cur.metadata.openSpec.changeDir);
+      assert.ok(fs.existsSync(path.join(openSpecDir, '.openspec.yaml')));
+      assert.ok(fs.existsSync(path.join(openSpecDir, 'proposal.md')));
+      assert.ok(fs.existsSync(path.join(openSpecDir, 'specs', cur.metadata.openSpec.capability, 'spec.md')));
+      assert.ok(fs.existsSync(path.join(openSpecDir, 'design.md')));
+      assert.ok(fs.existsSync(path.join(openSpecDir, 'tasks.md')));
       const mainStatusAfterDesign = execFileSync('git', ['status', '--porcelain'], { cwd: tmpRepo, encoding: 'utf-8' }).trim();
       assert.equal(mainStatusAfterDesign, '', `Main repo should stay clean during design, got:\n${mainStatusAfterDesign}`);
 
@@ -374,11 +615,19 @@ describe('Full end-to-end closed-loop SDLC integration', () => {
       pendingGate = repo.getPendingGate(req.id)!;
       assert.equal(pendingGate.gateType, 'FINAL_ACCEPTANCE');
 
+      // Verify Open Code Review metadata (coverage, rule groups, verdict)
+      assert.ok(cur.metadata.openCodeReview, 'Expected metadata.openCodeReview to be populated after CR');
+      assert.equal(cur.metadata.openCodeReview.coverageRate, 100);
+      assert.ok(cur.metadata.openCodeReview.ruleGroups.length >= 1, 'Expected at least 1 OCR rule group');
+      assert.equal(cur.metadata.openCodeReview.verdict, 'APPROVED');
+
       // Verify QA created GitHub PR preview (temp repo has no GitHub remote)
       assert.ok(cur.metadata.githubPr, 'Expected metadata.githubPr to be populated after QA');
       assert.equal(cur.metadata.githubPr.status, 'SKIPPED_NO_REMOTE');
       assert.ok(cur.metadata.githubPr.title.includes(req.code));
       assert.ok(cur.metadata.githubPr.body.includes('`core`') && cur.metadata.githubPr.body.includes('`adapter`'));
+      assert.ok(cur.metadata.githubPr.body.includes('OpenSpec (SDD)'));
+      assert.ok(cur.metadata.githubPr.body.includes('Open Code Review'));
 
       // Verify all 4 parallel subtasks (core & adapter for R1 & R2) merged cleanly
       const subtasks = repo.listSubtasks(req.id);
@@ -435,6 +684,16 @@ describe('Full end-to-end closed-loop SDLC integration', () => {
       assert.ok(adrFiles.length >= 1, 'Expected ADR file to be archived');
       const agentsMd = fs.readFileSync(path.join(tmpRepo, 'AGENTS.md'), 'utf-8');
       assert.ok(agentsMd.includes(`[${req.code}]`));
+
+      // Verify OpenSpec archive & living spec merge on main
+      assert.ok(cur.metadata.openSpec?.archivedDir, 'Expected openSpec.archivedDir after archive');
+      assert.ok(!fs.existsSync(path.join(tmpRepo, cur.metadata.openSpec.changeDir)), 'Active change dir should be moved to archive');
+      assert.ok(fs.existsSync(path.join(tmpRepo, cur.metadata.openSpec.archivedDir)), 'Archived OpenSpec dir missing');
+      const livingSpecAbs = path.join(tmpRepo, cur.metadata.openSpec.livingSpecPath);
+      assert.ok(fs.existsSync(livingSpecAbs), 'Living OpenSpec spec.md missing');
+      assert.ok(fs.readFileSync(livingSpecAbs, 'utf-8').includes('### Requirement:'));
+      const archivedTasks = fs.readFileSync(path.join(tmpRepo, cur.metadata.openSpec.archivedDir, 'tasks.md'), 'utf-8');
+      assert.ok(!/^\s*-\s+\[ \]/m.test(archivedTasks), `Expected all OpenSpec tasks checked in archive:\n${archivedTasks}`);
 
       // Verify Feishu sync records were created as PENDING_CONFIG (no creds in test env)
       const syncs = repo.listFeishuSyncs(req.id);

@@ -3,6 +3,7 @@ import { ClaudeRunner } from './claudeRunner.js';
 import { CodexRunner } from './codexRunner.js';
 import { GeminiRunner } from './geminiRunner.js';
 import { MockRunner } from './mockRunner.js';
+import { OcrRunner } from './ocrRunner.js';
 import type { AgentRunner } from './types.js';
 
 export class RunnerRegistry {
@@ -14,6 +15,7 @@ export class RunnerRegistry {
       claude: new ClaudeRunner(),
       codex: new CodexRunner(),
       gemini: new GeminiRunner(),
+      ocr: new OcrRunner(),
     };
   }
 
@@ -31,6 +33,7 @@ export class RunnerRegistry {
       this.runners.claude.checkAvailable(),
       this.runners.codex.checkAvailable(),
       this.runners.gemini.checkAvailable(),
+      this.runners.ocr.checkAvailable(),
     ]);
   }
 }

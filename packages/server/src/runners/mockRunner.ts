@@ -191,10 +191,17 @@ export class MockRunner implements AgentRunner {
 
   private buildPrd(req: AgentRunRequest, files: string[]): string {
     const desc = req.requirement.description || req.requirement.title;
+    const cap = slugifyRequirement(req.requirement.code, req.requirement.title);
+    const sourceLabel =
+      req.requirement.source === 'feishu'
+        ? '飞书群机器人'
+        : req.requirement.source === 'telegram'
+          ? 'Telegram 机器人'
+          : 'Web 工作台';
     return `# ${req.requirement.code} 需求文档 (PRD)
 
 > **需求标题**：${req.requirement.title}  
-> **来源**：${req.requirement.source === 'feishu' ? '飞书群机器人' : 'Web 工作台'}  
+> **来源**：${sourceLabel}  
 > **负责人**：产品经理 Agent（只读分析）
 
 ## 1. 背景与目标
@@ -218,6 +225,58 @@ ${desc}
 - **AC-1（主流程）**：提供独立功能模块并导出清晰的入口函数，对合法输入返回包含 \`ok: true\` 与结构化结果的对象。
 - **AC-2（边界与空值处理）**：对缺失、空白或非法类型输入进行安全拦截或兜底处理，不产生未捕获异常。
 - **AC-3（可验证测试）**：新增覆盖正常路径与边界异常的 \`node:test\` 单元测试，且 \`npm test\` 全部通过。
+
+<!-- OPENSPEC_PROPOSAL_START -->
+# Proposal
+
+## Why
+
+${desc}
+
+## What Changes
+
+- 新增「${req.requirement.title}」独立业务模块与适配层
+- 补充显式参数校验、边界异常处理与 \`node:test\` 单元测试
+- 随变更归档至 \`openspec/specs/${cap}/spec.md\`
+
+## Capabilities
+
+### New Capabilities
+- \`${cap}\`: ${req.requirement.title}
+
+### Modified Capabilities
+<!-- 无既有规格行为变更 -->
+
+## Impact
+
+- 关联需求：\`docs/requirements/${req.requirement.code}/01-prd.md\`
+- 变更隔离：仅影响 \`src/features/${cap}*.mjs\` 与对应测试文件
+<!-- OPENSPEC_PROPOSAL_END -->
+
+<!-- OPENSPEC_SPEC_START -->
+# Spec Delta
+
+## Purpose
+
+Provide deterministic, well-tested behavior for ${req.requirement.title} (${cap}) under requirement ${req.requirement.code}, enforcing strict validation on invalid or oversized inputs.
+
+## ADDED Requirements
+
+### Requirement: ${req.requirement.title}
+The system SHALL expose the "${req.requirement.title}" capability (${req.requirement.code}) with structured responses, explicit parameter validation, and full automated test coverage.
+
+#### Scenario: AC-1 正常主流程
+- **WHEN** 传入合法输入调用 \`${cap}\` 模块入口函数
+- **THEN** 返回包含 \`ok: true\` 与结构化结果的响应对象
+
+#### Scenario: AC-2 边界与异常输入防护
+- **WHEN** 传入 \`null\`、空白字符串或超长载荷
+- **THEN** 显式抛出 \`TypeError\` 或 \`RangeError\` 并避免未捕获异常
+
+#### Scenario: AC-3 自动化回归验证
+- **WHEN** 在目标仓库执行 \`npm test\`
+- **THEN** 新增单元测试与既有全部用例通过且退出码为 0
+<!-- OPENSPEC_SPEC_END -->
 `;
   }
 
@@ -279,6 +338,51 @@ ${desc}
   }
 ]
 <!-- SUBTASKS_JSON_END -->
+
+<!-- OPENSPEC_DESIGN_START -->
+# Design
+
+## Context
+
+在既有零依赖 Node.js ESM 仓库中通过隔离 \`git worktree\` 增量交付 \`${req.requirement.code}\`（${req.requirement.title}）。
+
+## Goals / Non-Goals
+
+**Goals:**
+- 拆分为互不重叠的 \`core\` 与 \`adapter\` 子任务并发开发。
+- 所有输入严格校验，单测覆盖主流程与边界异常。
+
+**Non-Goals:**
+- 不改动无关模块，不引入运行时第三方依赖。
+
+## Decisions
+
+- 将核心业务计算与输出格式化适配解耦至独立文件，避免多 Agent 并发修改同一路径产生合并冲突。
+- 使用内置 \`node:test\` 与 \`node:assert/strict\` 进行验证。
+
+## Risks / Trade-offs
+
+- 对超长输入施加 4096 字符上限保护，后续若需流式处理需单独扩展。
+<!-- OPENSPEC_DESIGN_END -->
+
+<!-- OPENSPEC_TASKS_START -->
+# Tasks
+
+## 1. 方案与规格对齐
+
+- [x] 1.1 产出 PRD 与 OpenSpec proposal/delta spec（\`${req.requirement.code}\`）
+- [x] 1.2 产出 RFC / OpenSpec design 并完成独立方案评审
+
+## 2. 并发隔离实现
+
+- [ ] 2.1 [core] 实现核心模块 \`src/features/${slug}.mjs\` 与单测 \`test/${slug}.test.mjs\`
+- [ ] 2.2 [adapter] 实现适配层 \`src/features/${slug}-formatter.mjs\`、单测与 \`USAGE.md\`
+
+## 3. 独立 CR 与 QA 验收
+
+- [ ] 3.1 通过 Alibaba Open Code Review 混合审查（静态安全扫描 + 独立 Agent CR）
+- [ ] 3.2 通过独立 QA \`npm test\` 核验与最终人工验收合并
+<!-- OPENSPEC_TASKS_END -->
 `;
   }
 
@@ -539,19 +643,43 @@ console.log(formatResultSummary(res));
   private buildCodeReview(req: AgentRunRequest, diff: string, shouldReject: boolean, slug: string): string {
     const changedLines = diff ? diff.split(/\r?\n/).length : 0;
     if (shouldReject) {
+      const findings = [
+        {
+          path: `src/features/${slug}.mjs`,
+          start_line: 10,
+          end_line: 18,
+          severity: 'high',
+          category: 'bug',
+          rule: 'project/input-validation',
+          content: '对 null / 空白输入的异常处理未与 RFC 的显式 TypeError 契约完全对齐，建议统一校验入口。',
+        },
+        {
+          path: `test/${slug}.test.mjs`,
+          start_line: 1,
+          end_line: 12,
+          severity: 'medium',
+          category: 'test',
+          rule: 'project/boundary-tests',
+          content: '建议补充超长字符串（> 4096 字符）抛 RangeError 的边界回归用例。',
+        },
+      ];
       return `# ${req.requirement.code} Code Review 报告（第 ${req.round} 轮）
 
-> **审查隔离性**：全新只读上下文（不共享开发会话日志）  
+> **审查隔离性**：全新只读上下文（Alibaba Open Code Review 混合模式，不共享开发会话日志）  
 > **审查范围**：真实 \`git diff\`（共 ${changedLines} 行）
 
 ## 发现的问题
 
-1. **[P1 · 输入校验一致性]** \`src/features/${slug}.mjs\` 对 \`null\` / 空白输入仅返回 \`{ ok: false }\`，与 RFC「非法参数显式抛 \`TypeError\`」契约不一致，建议统一校验逻辑。
-2. **[P2 · 边界防护]** 缺少超长字符串（例如 > 4096 字符）的上限保护，建议抛出 \`RangeError\` 并补充对应单元测试用例。
+1. **[HIGH · bug]** \`src/features/${slug}.mjs:10\` 对 \`null\` / 空白输入仅返回 \`{ ok: false }\`，与 RFC「非法参数显式抛 \`TypeError\`」契约不一致，建议统一校验逻辑。
+2. **[MEDIUM · test]** \`test/${slug}.test.mjs:1\` 缺少超长字符串（例如 > 4096 字符）的上限保护验证，建议抛出 \`RangeError\` 并补充对应单元测试用例。
 
 ## 整改要求
 
-请开发 Agent 在原隔离 worktree 分支修复上述 P1/P2 问题，并重新执行 \`npm test\`。
+请开发 Agent 在原隔离 worktree 分支修复上述问题，并重新执行 \`npm test\`。
+
+<!-- OCR_FINDINGS_JSON_START -->
+${JSON.stringify(findings, null, 2)}
+<!-- OCR_FINDINGS_JSON_END -->
 
 VERDICT: CHANGES_REQUESTED
 `;
@@ -559,15 +687,19 @@ VERDICT: CHANGES_REQUESTED
 
     return `# ${req.requirement.code} Code Review 报告（第 ${req.round} 轮）
 
-> **审查隔离性**：全新只读上下文（不共享开发会话日志）  
+> **审查隔离性**：全新只读上下文（Alibaba Open Code Review 混合模式，不共享开发会话日志）  
 > **审查范围**：真实 \`git diff\`（共 ${changedLines} 行）
 
 ## 审查清单
 
 - [x] 改动严格聚焦在 \`src/features/${slug}.mjs\` 与对应单测，无无关文件污染。
-- [x] 无危险命令拼接、无硬编码密钥、无外部依赖新增。
-- [x] 参数校验、空值/边界处理完备，符合 \`AGENTS.md\` 与 RFC 约定。
+- [x] 无危险命令拼接、无硬编码密钥、无外部依赖新增（确定性静态扫描 0 命中）。
+- [x] 参数校验、空值/边界处理完备，符合 \`AGENTS.md\`、RFC 与 OpenSpec 规格约定。
 - [x] 单元测试结构清晰，覆盖正常与异常路径。
+
+<!-- OCR_FINDINGS_JSON_START -->
+[]
+<!-- OCR_FINDINGS_JSON_END -->
 
 VERDICT: APPROVED
 `;

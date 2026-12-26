@@ -18,7 +18,7 @@ const ROLE_ORDER: AgentRole[] = [
   'archiver',
 ];
 
-const RUNNER_OPTIONS: RunnerType[] = ['mock', 'claude', 'codex', 'gemini'];
+const RUNNER_OPTIONS: RunnerType[] = ['mock', 'claude', 'codex', 'gemini', 'ocr'];
 
 interface AgentsConfigViewProps {
   config: AgentsConfigFile;
@@ -78,7 +78,7 @@ export function AgentsConfigView({
         <div>
           <h1 className="page-title">Agent 角色与 CLI 调度器</h1>
           <p className="page-desc">
-            将每个专业岗位独立绑定到本机已登录的 Coding Agent CLI（Claude Code / Codex / Gemini CLI）或 Mock 执行器，保存后直写 `agents.yaml`。
+            将每个专业岗位独立绑定到本机已登录的 Coding Agent CLI（Claude Code / Codex / Gemini CLI / Alibaba OCR）或 Mock 执行器，保存后直写 `agents.yaml`。
           </p>
         </div>
         <div className="header-actions">
@@ -125,30 +125,72 @@ export function AgentsConfigView({
         </section>
 
         <section className="panel" aria-label="角色与 Runner 映射表">
-          <div className="panel-head">
+          <div className="panel-head" style={{ flexWrap: 'wrap', gap: 12 }}>
             <h2 className="panel-title">专业角色配置（agents.yaml）</h2>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <label htmlFor="workflow-max-cr" style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-                CR 最大自动打回轮次
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <label htmlFor="workflow-spec-template" style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                  规格模板
+                </label>
+                <select
+                  id="workflow-spec-template"
+                  className="select"
+                  style={{ width: 152, padding: '4px 8px' }}
+                  value={draft.workflow.specTemplate || 'openspec'}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      workflow: {
+                        ...prev.workflow,
+                        specTemplate: e.target.value as 'openspec' | 'classic',
+                      },
+                    }))
+                  }
+                >
+                  <option value="openspec">OpenSpec (SDD)</option>
+                  <option value="classic">经典 PRD / RFC</option>
+                </select>
+              </div>
+              <label className="checkbox-row" htmlFor="workflow-ocr-preflight" style={{ fontSize: 12.5 }}>
+                <input
+                  id="workflow-ocr-preflight"
+                  type="checkbox"
+                  checked={draft.workflow.ocrPreflight !== false}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      workflow: {
+                        ...prev.workflow,
+                        ocrPreflight: e.target.checked,
+                      },
+                    }))
+                  }
+                />
+                <span>Open Code Review 预检</span>
               </label>
-              <input
-                id="workflow-max-cr"
-                type="number"
-                min={1}
-                max={10}
-                className="input"
-                style={{ width: 68, padding: '4px 8px' }}
-                value={draft.workflow.maxCrRounds}
-                onChange={(e) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    workflow: {
-                      ...prev.workflow,
-                      maxCrRounds: Number.parseInt(e.target.value, 10) || 3,
-                    },
-                  }))
-                }
-              />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <label htmlFor="workflow-max-cr" style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                  CR 最大自动打回轮次
+                </label>
+                <input
+                  id="workflow-max-cr"
+                  type="number"
+                  min={1}
+                  max={10}
+                  className="input"
+                  style={{ width: 68, padding: '4px 8px' }}
+                  value={draft.workflow.maxCrRounds}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      workflow: {
+                        ...prev.workflow,
+                        maxCrRounds: Number.parseInt(e.target.value, 10) || 3,
+                      },
+                    }))
+                  }
+                />
+              </div>
             </div>
           </div>
 

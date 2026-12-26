@@ -405,6 +405,18 @@ export class TelegramBotService {
     if (pr?.url) {
       lines.push(`<b>GitHub PR</b>：<a href="${escapeTelegramHtml(pr.url)}">PR #${pr.number ?? ''}</a>`);
     }
+    if (req.metadata.openSpec) {
+      const os = req.metadata.openSpec;
+      lines.push(
+        `<b>OpenSpec</b>：<code>${escapeTelegramHtml(os.capability)}</code>（${os.valid ? '校验通过' : '待修正'} · 任务 ${os.tasksCompleted}/${os.tasksTotal}）`,
+      );
+    }
+    if (req.metadata.openCodeReview) {
+      const ocr = req.metadata.openCodeReview;
+      lines.push(
+        `<b>Open Code Review</b>：覆盖 ${ocr.reviewedFiles}/${ocr.totalFiles} (${ocr.coverageRate}%) · C:${ocr.severityCounts.critical}/H:${ocr.severityCounts.high}/M:${ocr.severityCounts.medium}/L:${ocr.severityCounts.low}${ocr.hardBlocked ? ' [硬门禁拦截]' : ''}`,
+      );
+    }
     if (excerpt) {
       lines.push('', `<b>核心摘要（${escapeTelegramHtml(targetDoc?.title || '产出文档')}）</b>`, `<pre>${escapeTelegramHtml(excerpt)}</pre>`);
     }
@@ -432,6 +444,12 @@ export class TelegramBotService {
       `<b>需求</b>：${escapeTelegramHtml(req.title)}`,
       ...(req.metadata.mergeCommit ? [`<b>合并 Commit</b>：<code>${escapeTelegramHtml(req.metadata.mergeCommit.slice(0, 10))}</code>`] : []),
       ...(pr?.url ? [`<b>GitHub PR</b>：<a href="${escapeTelegramHtml(pr.url)}">PR #${pr.number ?? ''}</a>`] : []),
+      ...(req.metadata.openSpec
+        ? [`<b>OpenSpec 活规格</b>：<code>${escapeTelegramHtml(req.metadata.openSpec.livingSpecPath)}</code>（任务 ${req.metadata.openSpec.tasksCompleted}/${req.metadata.openSpec.tasksTotal}）`]
+        : []),
+      ...(req.metadata.openCodeReview
+        ? [`<b>Open Code Review</b>：覆盖 ${req.metadata.openCodeReview.reviewedFiles}/${req.metadata.openCodeReview.totalFiles} (${req.metadata.openCodeReview.coverageRate}%) · 结论 <code>${req.metadata.openCodeReview.verdict}</code>`]
+        : []),
       '',
       `<b>已沉淀文档（共 ${artifacts.length} 份）</b>：`,
       docList || '• 暂无',

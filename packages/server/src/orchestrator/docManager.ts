@@ -25,6 +25,14 @@ export function getRequirementDocPath(reqCode: string, docType: DocType): string
       return 'AGENTS.md';
     case 'ADR':
       return `docs/adr/ADR-${reqCode}.md`;
+    case 'OPENSPEC_PROPOSAL':
+      return `openspec/changes/${reqCode.toLowerCase()}/proposal.md`;
+    case 'OPENSPEC_SPEC':
+      return `openspec/changes/${reqCode.toLowerCase()}/specs/${reqCode.toLowerCase()}/spec.md`;
+    case 'OPENSPEC_DESIGN':
+      return `openspec/changes/${reqCode.toLowerCase()}/design.md`;
+    case 'OPENSPEC_TASKS':
+      return `openspec/changes/${reqCode.toLowerCase()}/tasks.md`;
   }
 }
 

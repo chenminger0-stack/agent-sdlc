@@ -154,6 +154,17 @@ export function buildPrBody(params: {
       })
     : ['- 暂无文档'];
 
+  const sourceLabel =
+    req.source === 'feishu' ? '飞书群机器人' : req.source === 'telegram' ? 'Telegram 机器人' : 'Web 工作台';
+
+  const openSpecSection = req.metadata.openSpec
+    ? `\n### 2. OpenSpec (SDD) 规格与任务进度\n\n- **Change ID**：\`${req.metadata.openSpec.changeId}\`\n- **Capability**：\`${req.metadata.openSpec.capability}\`\n- **结构校验**：${req.metadata.openSpec.valid ? '✅ 通过' : `⚠️ 待修正（${req.metadata.openSpec.validationErrors.length} 项）`}\n- **任务进度**：${req.metadata.openSpec.tasksCompleted} / ${req.metadata.openSpec.tasksTotal}\n- **活规格路径**：\`${req.metadata.openSpec.livingSpecPath}\`\n`
+    : '';
+
+  const ocrSection = req.metadata.openCodeReview
+    ? `\n### 3. Open Code Review 质量门禁\n\n- **审查引擎**：\`${req.metadata.openCodeReview.engine}\`${req.metadata.openCodeReview.ocrCliVersion ? ` (${req.metadata.openCodeReview.ocrCliVersion})` : ''}\n- **文件覆盖率**：${req.metadata.openCodeReview.reviewedFiles} / ${req.metadata.openCodeReview.totalFiles}（${req.metadata.openCodeReview.coverageRate}%）\n- **分级统计**：Critical \`${req.metadata.openCodeReview.severityCounts.critical}\` / High \`${req.metadata.openCodeReview.severityCounts.high}\` / Medium \`${req.metadata.openCodeReview.severityCounts.medium}\` / Low \`${req.metadata.openCodeReview.severityCounts.low}\`${req.metadata.openCodeReview.hardBlocked ? '（触发硬门禁拦截）' : ''}\n- **结论**：\`${req.metadata.openCodeReview.verdict}\`\n`
+    : '';
+
   return `## ${req.code}：${req.title}
 
 > 由 **Agent-SDLC** 多 Agent 研发闭环工作台自动汇总生成。
@@ -162,20 +173,20 @@ export function buildPrBody(params: {
 
 ${req.description || req.title}
 
-- **来源**：${req.source === 'feishu' ? '飞书群机器人' : 'Web 工作台'}
+- **来源**：${sourceLabel}
 - **设计轮次**：D${req.designRound}
 - **独立 CR 轮次**：${req.crRound} / ${req.maxCrRounds}
 - **Diff 体积**：${diffBytes} bytes
-
-### 2. 并发子任务与隔离 Worktree
+${openSpecSection}${ocrSection}
+### 并发子任务与隔离 Worktree
 
 ${subtaskRows}
 
-### 3. 评审与 QA 验收证据
+### 评审与 QA 验收证据
 
 ${gateLines.join('\n')}
 
-### 4. 随分支沉淀文档
+### 随分支沉淀文档
 
 ${docLines.join('\n')}
 `;

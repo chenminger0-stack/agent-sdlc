@@ -52,6 +52,8 @@ const DEFAULT_CONFIG: AgentsConfigFile = {
   workflow: {
     maxCrRounds: 3,
     defaultBaseBranch: 'main',
+    specTemplate: 'openspec',
+    ocrPreflight: true,
   },
   roles: {
     pm: {
@@ -61,7 +63,8 @@ const DEFAULT_CONFIG: AgentsConfigFile = {
       readOnly: true,
       timeoutMs: 300_000,
       extraArgs: [],
-      systemPrompt: '你是资深技术产品经理，请产出结构化可验收的中文 PRD（01-prd.md）。',
+      systemPrompt:
+        '你是资深技术产品经理，请产出结构化可验收的中文 PRD（01-prd.md），并按 OpenSpec 规范同步产出 proposal.md 与 specs/<capability>/spec.md（含 WHEN/THEN 场景）。',
     },
     architect: {
       title: '架构师 Agent',
@@ -70,7 +73,8 @@ const DEFAULT_CONFIG: AgentsConfigFile = {
       readOnly: true,
       timeoutMs: 300_000,
       extraArgs: [],
-      systemPrompt: '你是系统架构师，请基于 PRD 与现有代码库产出 02-rfc.md。',
+      systemPrompt:
+        '你是系统架构师，请基于 PRD 与现有代码库产出 02-rfc.md，并按 OpenSpec 规范同步产出 design.md、tasks.md 及互不重叠的并发子任务 JSON。',
     },
     design_reviewer: {
       title: '方案评审 Agent',
@@ -97,7 +101,8 @@ const DEFAULT_CONFIG: AgentsConfigFile = {
       readOnly: true,
       timeoutMs: 300_000,
       extraArgs: [],
-      systemPrompt: '你是独立只读代码审查员，输出 04-cr.md 并独占一行给出 VERDICT: APPROVED 或 VERDICT: CHANGES_REQUESTED。',
+      systemPrompt:
+        '你是独立只读代码审查员（Alibaba Open Code Review 混合模式），依据文件清单、命中规则、静态安全扫描与真实 diff 输出 04-cr.md 与结构化 findings JSON，并独占一行给出 VERDICT: APPROVED 或 VERDICT: CHANGES_REQUESTED。',
     },
     qa: {
       title: 'QA 验收 Agent',
@@ -115,12 +120,13 @@ const DEFAULT_CONFIG: AgentsConfigFile = {
       readOnly: false,
       timeoutMs: 240_000,
       extraArgs: [],
-      systemPrompt: '你是文档与知识沉淀工程师，对比真实 diff 校准 RFC、沉淀 ADR 与 AGENTS.md。',
+      systemPrompt:
+        '你是文档与知识沉淀工程师，对比真实 diff 校准 RFC、执行 OpenSpec Delta-to-Spec 归档并沉淀 ADR 与 AGENTS.md。',
     },
   },
 };
 
-const VALID_RUNNERS = new Set(['mock', 'claude', 'codex', 'gemini']);
+const VALID_RUNNERS = new Set(['mock', 'claude', 'codex', 'gemini', 'ocr']);
 
 export function validateAgentsConfig(raw: unknown): AgentsConfigFile {
   if (!raw || typeof raw !== 'object') {
@@ -132,6 +138,8 @@ export function validateAgentsConfig(raw: unknown): AgentsConfigFile {
     throw new Error('workflow.maxCrRounds 必须是 1~10 的整数');
   }
   const defaultBaseBranch = String(obj.workflow?.defaultBaseBranch || 'main').trim() || 'main';
+  const specTemplate = obj.workflow?.specTemplate === 'classic' ? 'classic' : 'openspec';
+  const ocrPreflight = obj.workflow?.ocrPreflight !== false;
   const rolesInput = (obj.roles ?? {}) as Record<string, Record<string, unknown>>;
   const roles = {} as AgentsConfigFile['roles'];
 
@@ -139,7 +147,7 @@ export function validateAgentsConfig(raw: unknown): AgentsConfigFile {
     const r = rolesInput[role] ?? DEFAULT_CONFIG.roles[role];
     const runner = String(r.runner || 'mock');
     if (!VALID_RUNNERS.has(runner)) {
-      throw new Error(`角色 ${role} 的 runner "${runner}" 无效，可选: mock, claude, codex, gemini`);
+      throw new Error(`角色 ${role} 的 runner "${runner}" 无效，可选: mock, claude, codex, gemini, ocr`);
     }
     const timeoutMs = Number(r.timeoutMs ?? 300_000);
     if (!Number.isFinite(timeoutMs) || timeoutMs < 5_000 || timeoutMs > 3_600_000) {
@@ -160,6 +168,8 @@ export function validateAgentsConfig(raw: unknown): AgentsConfigFile {
     workflow: {
       maxCrRounds,
       defaultBaseBranch,
+      specTemplate,
+      ocrPreflight,
     },
     roles,
   };

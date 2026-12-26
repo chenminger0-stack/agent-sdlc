@@ -25,7 +25,7 @@ export type AgentRole =
   | 'qa'
   | 'archiver';
 
-export type RunnerType = 'mock' | 'claude' | 'codex' | 'gemini';
+export type RunnerType = 'mock' | 'claude' | 'codex' | 'gemini' | 'ocr';
 
 export type GateType = 'DESIGN_APPROVAL' | 'CR_ESCALATION' | 'FINAL_ACCEPTANCE';
 
@@ -42,7 +42,11 @@ export type DocType =
   | 'CODE_REVIEW'
   | 'ACCEPTANCE'
   | 'ADR'
-  | 'AGENTS_MD';
+  | 'AGENTS_MD'
+  | 'OPENSPEC_PROPOSAL'
+  | 'OPENSPEC_SPEC'
+  | 'OPENSPEC_DESIGN'
+  | 'OPENSPEC_TASKS';
 
 export type FeishuSyncStatus = 'PENDING_CONFIG' | 'SYNCED' | 'FAILED';
 
@@ -141,7 +145,72 @@ export const DOC_LABELS: Record<DocType, string> = {
   ACCEPTANCE: 'QA 验收报告',
   ADR: '架构决策记录 (ADR)',
   AGENTS_MD: '项目工程规范 (AGENTS.md)',
+  OPENSPEC_PROPOSAL: 'OpenSpec 提案 (proposal.md)',
+  OPENSPEC_SPEC: 'OpenSpec 规格 (spec.md)',
+  OPENSPEC_DESIGN: 'OpenSpec 设计 (design.md)',
+  OPENSPEC_TASKS: 'OpenSpec 任务清单 (tasks.md)',
 };
+
+export interface OpenSpecChangeInfo {
+  changeId: string;
+  capability: string;
+  changeDir: string;
+  archivedDir: string | null;
+  livingSpecPath: string;
+  valid: boolean;
+  validationErrors: string[];
+  tasksTotal: number;
+  tasksCompleted: number;
+  openspecCliVersion: string | null;
+}
+
+export type CodeReviewSeverity = 'critical' | 'high' | 'medium' | 'low';
+
+export type CodeReviewCategory =
+  | 'bug'
+  | 'security'
+  | 'performance'
+  | 'maintainability'
+  | 'test'
+  | 'style'
+  | 'documentation'
+  | 'other';
+
+export interface CodeReviewFinding {
+  path: string;
+  startLine?: number;
+  endLine?: number;
+  severity: CodeReviewSeverity;
+  category: CodeReviewCategory;
+  rule: string;
+  content: string;
+  source: 'ocr-static' | 'ocr-cli' | 'agent';
+}
+
+export interface CodeReviewRuleGroupSummary {
+  groupId: number;
+  source: string;
+  pattern: string;
+  files: string[];
+}
+
+export interface OpenCodeReviewMeta {
+  engine: 'ocr-delegate+agent' | 'ocr-native' | 'builtin-hybrid+agent';
+  ocrCliVersion: string | null;
+  mode: 'range' | 'workspace';
+  round: number;
+  totalFiles: number;
+  reviewedFiles: number;
+  skippedFiles: number;
+  coverageRate: number;
+  excludedFiles: Array<{ path: string; reason: string }>;
+  ruleGroups: CodeReviewRuleGroupSummary[];
+  findings: CodeReviewFinding[];
+  severityCounts: Record<CodeReviewSeverity, number>;
+  hardBlocked: boolean;
+  verdict: 'APPROVED' | 'CHANGES_REQUESTED';
+  generatedAt: string;
+}
 
 export interface Project {
   id: string;
@@ -158,6 +227,10 @@ export interface RequirementMetadata {
   autoCreatePr?: boolean;
   mergeCommit?: string;
   githubPr?: GitHubPrInfo;
+  openSpec?: OpenSpecChangeInfo;
+  openCodeReview?: OpenCodeReviewMeta;
+  specTemplate?: 'openspec' | 'classic';
+  archivePushNote?: string;
   lastError?: string;
   telegramChatId?: string;
   lastFeishuCardPreview?: Record<string, unknown>;
@@ -362,6 +435,8 @@ export interface AgentRoleConfig {
 export interface WorkflowConfig {
   maxCrRounds: number;
   defaultBaseBranch: string;
+  specTemplate?: 'openspec' | 'classic';
+  ocrPreflight?: boolean;
 }
 
 export interface AgentsConfigFile {

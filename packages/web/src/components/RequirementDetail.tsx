@@ -318,6 +318,128 @@ export function RequirementDetailView({
         {/* Tab: Runs & Live Stream */}
         {activeTab === 'runs' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {(req.metadata.openSpec || req.metadata.openCodeReview) && (
+              <div className="two-col">
+                {req.metadata.openSpec && (
+                  <section className="panel" aria-label="OpenSpec SDD 规格状态">
+                    <div className="panel-head">
+                      <h2 className="panel-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <FileText size={14} /> OpenSpec (SDD)
+                      </h2>
+                      <span className={`tag ${req.metadata.openSpec.valid ? 'tag-green' : 'tag-amber'}`}>
+                        {req.metadata.openSpec.valid ? '校验通过' : `待修正 (${req.metadata.openSpec.validationErrors.length})`}
+                      </span>
+                    </div>
+                    <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                        <span className="tag tag-mono">{req.metadata.openSpec.changeId}</span>
+                        <span className="tag tag-blue">capability: {req.metadata.openSpec.capability}</span>
+                        <span className="tag">
+                          任务 {req.metadata.openSpec.tasksCompleted} / {req.metadata.openSpec.tasksTotal}
+                        </span>
+                      </div>
+                      <div className="tag-mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                        活规格：{req.metadata.openSpec.livingSpecPath}
+                        {req.metadata.openSpec.archivedDir ? ` · 已归档：${req.metadata.openSpec.archivedDir}` : ''}
+                      </div>
+                      {req.metadata.openSpec.openspecCliVersion && (
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
+                          OpenSpec CLI：{req.metadata.openSpec.openspecCliVersion}
+                        </div>
+                      )}
+                      {req.metadata.openSpec.validationErrors.length > 0 && (
+                        <ul style={{ margin: 0, paddingLeft: 18, color: 'var(--danger)' }}>
+                          {req.metadata.openSpec.validationErrors.map((errText) => (
+                            <li key={errText}>{errText}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </section>
+                )}
+
+                {req.metadata.openCodeReview && (
+                  <section className="panel" aria-label="Open Code Review 质量门禁">
+                    <div className="panel-head">
+                      <h2 className="panel-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <ShieldCheck size={14} /> Open Code Review
+                      </h2>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <span className="tag tag-mono">{req.metadata.openCodeReview.engine}</span>
+                        <span
+                          className={`tag ${
+                            req.metadata.openCodeReview.verdict === 'APPROVED' ? 'tag-green' : 'tag-red'
+                          }`}
+                        >
+                          {req.metadata.openCodeReview.verdict}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                        <span className="tag tag-blue">
+                          覆盖率 {req.metadata.openCodeReview.reviewedFiles}/{req.metadata.openCodeReview.totalFiles} (
+                          {req.metadata.openCodeReview.coverageRate}%)
+                        </span>
+                        <span className="tag">规则组 {req.metadata.openCodeReview.ruleGroups.length}</span>
+                        <span className={`tag ${req.metadata.openCodeReview.severityCounts.critical > 0 ? 'tag-red' : ''}`}>
+                          C {req.metadata.openCodeReview.severityCounts.critical}
+                        </span>
+                        <span className={`tag ${req.metadata.openCodeReview.severityCounts.high > 0 ? 'tag-amber' : ''}`}>
+                          H {req.metadata.openCodeReview.severityCounts.high}
+                        </span>
+                        <span className="tag">M {req.metadata.openCodeReview.severityCounts.medium}</span>
+                        <span className="tag">L {req.metadata.openCodeReview.severityCounts.low}</span>
+                      </div>
+                      {req.metadata.openCodeReview.ocrCliVersion && (
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
+                          {req.metadata.openCodeReview.ocrCliVersion}
+                        </div>
+                      )}
+                      {req.metadata.openCodeReview.hardBlocked && (
+                        <div className="alert alert-error" style={{ padding: '6px 10px', margin: 0 }}>
+                          确定性安全硬门禁已触发：检测到 Critical 级别问题，已强制拦截合并。
+                        </div>
+                      )}
+                      {req.metadata.openCodeReview.findings.length > 0 && (
+                        <details>
+                          <summary style={{ cursor: 'pointer', color: 'var(--ink-secondary)' }}>
+                            展开行级 Findings ({req.metadata.openCodeReview.findings.length} 条)
+                          </summary>
+                          <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                            {req.metadata.openCodeReview.findings.map((f, idx) => (
+                              <div
+                                key={`${f.path}-${f.startLine ?? 0}-${f.rule}-${idx}`}
+                                style={{ fontSize: 12, lineHeight: 1.5 }}
+                              >
+                                <span
+                                  className={`tag ${
+                                    f.severity === 'critical'
+                                      ? 'tag-red'
+                                      : f.severity === 'high'
+                                        ? 'tag-amber'
+                                        : ''
+                                  }`}
+                                  style={{ marginRight: 6 }}
+                                >
+                                  {f.severity.toUpperCase()}
+                                </span>
+                                <span className="tag-mono">
+                                  {f.path}
+                                  {f.startLine ? `:${f.startLine}` : ''}
+                                </span>{' '}
+                                — {f.content}
+                              </div>
+                            ))}
+                          </div>
+                        </details>
+                      )}
+                    </div>
+                  </section>
+                )}
+              </div>
+            )}
+
             {subtasks.length > 0 && (
               <section className="panel" aria-label="并发子任务 Worktree 监控">
                 <div className="panel-head">

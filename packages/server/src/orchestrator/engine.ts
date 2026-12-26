@@ -30,6 +30,26 @@ import {
   mergeBranchIntoWorktree,
   pushBranchIfRemoteExists,
 } from '../git/worktree.js';
+import {
+  archiveOpenSpecChange,
+  buildDeltaSpecMarkdown,
+  buildDesignMarkdown,
+  buildOpenSpecMetadataYaml,
+  buildProposalMarkdown,
+  buildTasksMarkdown,
+  deriveCapabilityName,
+  deriveOpenSpecChangeId,
+  extractOpenSpecBlock,
+  listExistingOpenSpecCapabilities,
+  markOpenSpecTasksCompleted,
+  probeOpenSpecCli,
+  validateOpenSpecChange,
+} from '../openspec/manager.js';
+import {
+  mergeAndFinalizeCrReport,
+  runOpenCodeReviewPreflight,
+  type OcrPreflightResult,
+} from '../review/openCodeReview.js';
 import type { RunnerRegistry } from '../runners/registry.js';
 import { DocManager } from './docManager.js';
 import {
@@ -393,9 +413,14 @@ export class AgentSdlcEngine {
     const cwd = wt.cwd;
     const cfg = getAgentsConfig();
     const files = await listRepoFiles(cwd, 60);
+    const useOpenSpec = (cfg.workflow.specTemplate ?? 'openspec') !== 'classic';
+    const existingCaps = useOpenSpec ? listExistingOpenSpecCapabilities(cwd) : [];
+    const changeId = deriveOpenSpecChangeId(req.code, req.title);
 
     // PM (skip regenerating PRD on round > 1 if already exists)
     let prd = this.docManager.getLatestContent(req.id, 'PRD', cwd, req.code);
+    let proposalContent = '';
+    let capability = req.metadata.openSpec?.capability || changeId;
     if (!prd || req.designRound === 1) {
       const pmRes = await this.runRole({
         req,
@@ -403,7 +428,7 @@ export class AgentSdlcEngine {
         stage: 'DESIGN',
         role: 'pm',
         cwd,
-        prompt: buildPmPrompt(req, cfg.roles.pm, files),
+        prompt: buildPmPrompt(req, cfg.roles.pm, files, existingCaps),
         round: req.designRound,
         freshContext: false,
         signal,
@@ -416,6 +441,35 @@ export class AgentSdlcEngine {
         title: `${req.code} 需求文档 (PRD)`,
         content: prd,
       });
+
+      if (useOpenSpec) {
+        const extractedProposal = extractOpenSpecBlock(prd, 'PROPOSAL');
+        capability = deriveCapabilityName(req.code, req.title, extractedProposal || undefined);
+        proposalContent = extractedProposal || buildProposalMarkdown(req, capability, prd);
+        const specContent = extractOpenSpecBlock(prd, 'SPEC') || buildDeltaSpecMarkdown(req, capability, prd);
+        this.docManager.saveDoc({
+          requirement: req,
+          targetCwd: cwd,
+          docType: 'OPENSPEC_PROPOSAL',
+          title: `${req.code} OpenSpec 提案`,
+          relativePath: `openspec/changes/${changeId}/proposal.md`,
+          content: proposalContent,
+        });
+        this.docManager.saveDoc({
+          requirement: req,
+          targetCwd: cwd,
+          docType: 'OPENSPEC_SPEC',
+          title: `${req.code} OpenSpec 规格 (${capability})`,
+          relativePath: `openspec/changes/${changeId}/specs/${capability}/spec.md`,
+          content: specContent,
+        });
+        const metaYaml = buildOpenSpecMetadataYaml(req, capability);
+        const fsMod = await import('node:fs');
+        const pathMod = await import('node:path');
+        const metaAbs = pathMod.join(cwd, 'openspec', 'changes', changeId, '.openspec.yaml');
+        fsMod.mkdirSync(pathMod.dirname(metaAbs), { recursive: true });
+        fsMod.writeFileSync(metaAbs, metaYaml, 'utf-8');
+      }
     }
 
     req = this.repo.getRequirement(reqId)!;
@@ -439,6 +493,53 @@ export class AgentSdlcEngine {
       title: `${req.code} 技术方案 (RFC)`,
       content: rfc,
     });
+
+    let openSpecNote = '';
+    if (useOpenSpec) {
+      const subtasks = parseSubtasksFromRfc(rfc);
+      const designContent = extractOpenSpecBlock(rfc, 'DESIGN') || buildDesignMarkdown(req, rfc);
+      const tasksContent = extractOpenSpecBlock(rfc, 'TASKS') || buildTasksMarkdown(req, subtasks, rfc);
+      this.docManager.saveDoc({
+        requirement: req,
+        targetCwd: cwd,
+        docType: 'OPENSPEC_DESIGN',
+        title: `${req.code} OpenSpec 设计`,
+        relativePath: `openspec/changes/${changeId}/design.md`,
+        content: designContent,
+      });
+      this.docManager.saveDoc({
+        requirement: req,
+        targetCwd: cwd,
+        docType: 'OPENSPEC_TASKS',
+        title: `${req.code} OpenSpec 任务清单`,
+        relativePath: `openspec/changes/${changeId}/tasks.md`,
+        content: tasksContent,
+      });
+      const validation = validateOpenSpecChange(cwd, changeId, capability);
+      const cliProbe = await probeOpenSpecCli();
+      const latest = this.repo.getRequirement(reqId) ?? req;
+      req = this.updateReq(reqId, {
+        metadata: {
+          ...latest.metadata,
+          specTemplate: 'openspec',
+          openSpec: {
+            changeId,
+            capability,
+            changeDir: `openspec/changes/${changeId}`,
+            archivedDir: null,
+            livingSpecPath: `openspec/specs/${capability}/spec.md`,
+            valid: validation.valid,
+            validationErrors: validation.errors,
+            tasksTotal: validation.tasksTotal,
+            tasksCompleted: validation.tasksCompleted,
+            openspecCliVersion: cliProbe.version,
+          },
+        },
+      });
+      openSpecNote = validation.valid
+        ? `（OpenSpec 校验通过 · 任务 ${validation.tasksCompleted}/${validation.tasksTotal}）`
+        : `（OpenSpec 待修正：${validation.errors.length} 项）`;
+    }
 
     req = this.repo.getRequirement(reqId)!;
     const reviewRes = await this.runRole({
@@ -464,7 +565,7 @@ export class AgentSdlcEngine {
       req,
       'DESIGN_REVIEW',
       'DESIGN_APPROVAL',
-      `第 ${req.designRound} 轮 PRD / RFC 与独立方案评审已完成，请人工拍板定稿后进入隔离分支开发。`,
+      `第 ${req.designRound} 轮 PRD / RFC 与独立方案评审已完成${openSpecNote}，请人工拍板定稿后进入隔离分支开发。`,
     );
   }
 
@@ -473,9 +574,9 @@ export class AgentSdlcEngine {
     const worktreePath = req.worktreePath || getWorktreePath(project.repoPath, req.code);
     await ensureWorktree(project.repoPath, project.baseBranch, branchName, worktreePath);
 
-    // Ensure design docs are mirrored into the worktree so the branch carries full history
+    // Ensure design docs and OpenSpec change artifacts are mirrored into the worktree so the branch carries full history
     for (const art of this.repo.listArtifacts(req.id)) {
-      if (art.relativePath.startsWith('docs/requirements/')) {
+      if (art.relativePath.startsWith('docs/requirements/') || art.relativePath.startsWith('openspec/changes/')) {
         this.docManager.saveDoc({
           requirement: req,
           targetCwd: worktreePath,
@@ -693,6 +794,36 @@ export class AgentSdlcEngine {
           feedback,
           signal,
         });
+        if (req.metadata.openSpec) {
+          const updatedTasks = markOpenSpecTasksCompleted(
+            cwd,
+            req.metadata.openSpec.changeId,
+            subtaskSpecs.map((s) => s.key),
+          );
+          if (updatedTasks) {
+            this.docManager.saveDoc({
+              requirement: req,
+              targetCwd: cwd,
+              docType: 'OPENSPEC_TASKS',
+              title: `${req.code} OpenSpec 任务清单`,
+              relativePath: updatedTasks.relativePath,
+              content: updatedTasks.content,
+            });
+            const latestReq = this.repo.getRequirement(req.id) ?? req;
+            if (latestReq.metadata.openSpec) {
+              req = this.updateReq(req.id, {
+                metadata: {
+                  ...latestReq.metadata,
+                  openSpec: {
+                    ...latestReq.metadata.openSpec,
+                    tasksTotal: updatedTasks.tasksTotal,
+                    tasksCompleted: updatedTasks.tasksCompleted,
+                  },
+                },
+              });
+            }
+          }
+        }
       } else {
         await this.runRole({
           req,
@@ -710,23 +841,61 @@ export class AgentSdlcEngine {
       }
 
       const diff = await getDiff(cwd, project.baseBranch);
+      const isNativeOcr = cfg.roles.code_reviewer.runner === 'ocr';
+      const useOcrPreflight = !isNativeOcr && cfg.workflow.ocrPreflight !== false;
+      let preflight: OcrPreflightResult | null = null;
+      if (useOcrPreflight) {
+        preflight = await runOpenCodeReviewPreflight({
+          cwd,
+          baseBranch: project.baseBranch,
+          diffText: diff,
+          requirementCode: req.code,
+          requirementTitle: req.title,
+        });
+      }
+
       const crRes = await this.runRole({
         req,
         project,
         stage: 'CODE_REVIEW',
         role: 'code_reviewer',
         cwd,
-        prompt: buildCodeReviewPrompt(req, cfg.roles.code_reviewer, prd, rfc, diff, nextRound),
+        prompt: buildCodeReviewPrompt(
+          req,
+          cfg.roles.code_reviewer,
+          prd,
+          rfc,
+          diff,
+          nextRound,
+          preflight?.promptBlock,
+        ),
         round: nextRound,
         freshContext: true,
         signal,
       });
 
+      const agentVerdict = parseCrVerdict(crRes.outputText);
+      const finalized = mergeAndFinalizeCrReport({
+        preflight,
+        agentOutput: crRes.outputText,
+        agentVerdict,
+        round: nextRound,
+        engineOverride: isNativeOcr ? 'ocr-native' : undefined,
+      });
+
+      const latestAfterCr = this.repo.getRequirement(req.id) ?? req;
+      req = this.updateReq(req.id, {
+        metadata: {
+          ...latestAfterCr.metadata,
+          openCodeReview: finalized.meta,
+        },
+      });
+
       const prevCr = this.docManager.getLatestContent(req.id, 'CODE_REVIEW');
       const crContent =
         nextRound > 1 && prevCr
-          ? `${prevCr}\n\n---\n\n${crRes.outputText}`
-          : crRes.outputText;
+          ? `${prevCr}\n\n---\n\n${finalized.finalMarkdown}`
+          : finalized.finalMarkdown;
       this.docManager.saveDoc({
         requirement: req,
         targetCwd: cwd,
@@ -735,7 +904,7 @@ export class AgentSdlcEngine {
         content: crContent,
       });
 
-      const verdict = parseCrVerdict(crRes.outputText);
+      const verdict = finalized.verdict;
       if (verdict === 'APPROVED') {
         await this.executeQa(req.id, signal);
         return;
@@ -751,7 +920,7 @@ export class AgentSdlcEngine {
         return;
       }
 
-      feedback = `第 ${nextRound} 轮独立 Code Review 要求修改：\n\n${crRes.outputText}`;
+      feedback = `第 ${nextRound} 轮独立 Code Review 要求修改：\n\n${finalized.finalMarkdown}`;
     }
   }
 
@@ -804,7 +973,7 @@ export class AgentSdlcEngine {
   }
 
   private async executeArchive(reqId: string, signal: AbortSignal): Promise<void> {
-    const req = this.repo.getRequirement(reqId)!;
+    let req = this.repo.getRequirement(reqId)!;
     const project = this.repo.getProject(req.projectId)!;
     const cfg = getAgentsConfig();
     const cwd = req.worktreePath || project.repoPath;
@@ -852,6 +1021,48 @@ export class AgentSdlcEngine {
       this.docManager.upsertAgentsMdRules(req, cwd, rulesContent);
     }
 
+    // Archive OpenSpec change: merge delta spec into openspec/specs/<cap>/spec.md and move change to archive/
+    if (req.metadata.openSpec) {
+      const archived = archiveOpenSpecChange(
+        cwd,
+        req.metadata.openSpec.changeId,
+        req.metadata.openSpec.capability,
+      );
+      if (archived) {
+        this.docManager.saveDoc({
+          requirement: req,
+          targetCwd: cwd,
+          docType: 'OPENSPEC_SPEC',
+          title: `${req.code} OpenSpec 活规格 (${req.metadata.openSpec.capability})`,
+          relativePath: archived.livingSpecPath,
+          content: archived.livingSpecContent,
+        });
+        if (archived.archivedTasksContent) {
+          this.docManager.saveDoc({
+            requirement: req,
+            targetCwd: cwd,
+            docType: 'OPENSPEC_TASKS',
+            title: `${req.code} OpenSpec 任务归档`,
+            relativePath: archived.archivedTasksPath,
+            content: archived.archivedTasksContent,
+          });
+        }
+        const curReq = this.repo.getRequirement(req.id) ?? req;
+        req = this.updateReq(req.id, {
+          metadata: {
+            ...curReq.metadata,
+            openSpec: {
+              ...req.metadata.openSpec,
+              archivedDir: archived.archivedDir,
+              livingSpecPath: archived.livingSpecPath,
+              tasksTotal: archived.tasksTotal,
+              tasksCompleted: archived.tasksCompleted,
+            },
+          },
+        });
+      }
+    }
+
     let mergeCommit: string | undefined;
     if (req.branchName && req.worktreePath) {
       const merged = await mergeAndCleanupWorktree(
@@ -859,7 +1070,7 @@ export class AgentSdlcEngine {
         project.baseBranch,
         req.branchName,
         req.worktreePath,
-        `docs(${req.code}): archive PRD/RFC/CR/QA/ADR and AGENTS.md`,
+        `docs(${req.code}): archive PRD/RFC/CR/QA/ADR, OpenSpec and AGENTS.md`,
       );
       mergeCommit = merged.mergeCommit;
     } else {

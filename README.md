@@ -52,8 +52,24 @@ npm start
   - 只读岗位自动锁定 `--allowedTools Read,Glob,Grep`
 - **`codex`**（OpenAI Codex CLI）：`codex exec --json --cd <cwd> --sandbox read-only|workspace-write --ephemeral -`
 - **`gemini`**（Gemini CLI）：`gemini --output-format stream-json`
+- **`ocr`**（Alibaba Open Code Review CLI）：`ocr review --audience agent --from <base> --to HEAD --format json`
 
-建议搭配方式：架构师与独立 Code Review 用 Claude，隔离开发用 Codex 或 Claude，日常调试流程用 `mock`。
+建议搭配方式：架构师与独立 Code Review 用 Claude（默认自动叠加 `ocr delegate` 无密钥预检与确定性静态安全扫描），隔离开发用 Codex 或 Claude，日常调试流程用 `mock`。
+
+## 已集成核心增强能力
+
+### 1. OpenSpec (SDD) 规格驱动生命周期（参考 `Fission-AI/OpenSpec`）
+- **设计阶段**：在 `docs/requirements/REQ-xxx/` 之外同步生成标准变更目录 `openspec/changes/<changeId>/`：
+  - `.openspec.yaml`（`schema: spec-driven`）
+  - `proposal.md`、`specs/<capability>/spec.md`（含 `ADDED Requirements` 与 `WHEN/THEN` 场景）、`design.md`、`tasks.md`
+- **结构校验与进度追踪**：进入 `DESIGN_REVIEW` 卡点前自动执行结构校验，并在并发子任务合并时自动勾选 `tasks.md` 对应复选框。
+- **归档合并活规格**：验收通过后自动执行 Delta-to-Spec 合并至 `openspec/specs/<capability>/spec.md`，并将变更目录归档至 `openspec/changes/archive/YYYY-MM-DD-<changeId>/`。
+- 可在「**Agent 与 CLI**」页面或 `agents.yaml` 中将 `workflow.specTemplate` 切换为 `classic` 以关闭 OpenSpec。
+
+### 2. Alibaba Open Code Review 混合代码审查（参考 `alibaba/open-code-review`）
+- **无密钥 Delegation 预检**：在独立 CR 调用前自动执行 `ocr delegate preview` 与 `ocr delegate rule`（若未安装 `ocr` CLI 自动降级为内置文件选择与规则引擎），解析项目 `.opencodereview/rule.json` 并合并阿里内置规则组。
+- **确定性静态安全扫描 + 硬门禁**：精确解析 Unified Diff 行号，扫描 `eval`/`new Function`、硬编码密钥、命令/SQL 注入、XSS 危险写入、`empty catch` 与 `debugger`；**命中 Critical 级问题时即使 LLM 误判 APPROVED 也会硬拦截为 `CHANGES_REQUESTED`**。
+- **原生 `ocr` Runner**：配置 `ocr config provider` 后可直接将 `code_reviewer` 的 `runner` 设为 `ocr`。
 
 ## 接入 Telegram Bot（推荐：30 秒零审核接入）
 
