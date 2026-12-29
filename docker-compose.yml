@@ -1,0 +1,17 @@
+services:
+  agent-sdlc:
+    build: .
+    container_name: agent-sdlc
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3847}:3847"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - PORT=3847
+      - HOST=0.0.0.0
+      - DB_PATH=/app/data/agent-sdlc.db
+    volumes:
+      - ./data:/app/data
+      - ./agents.yaml:/app/agents.yaml

@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Square,
   Terminal,
+  Trash2,
 } from 'lucide-react';
 import {
   DOC_LABELS,
@@ -35,6 +36,7 @@ interface RequirementDetailViewProps {
   onSubmitGate: (gateId: string, decision: GateDecision, comment: string, source: 'web' | 'feishu') => Promise<void>;
   onRetry: () => Promise<void>;
   onCancel: () => Promise<void>;
+  onDelete: () => Promise<void>;
   onSyncFeishu: () => Promise<void>;
   onCreatePr: () => Promise<void>;
 }
@@ -55,6 +57,7 @@ export function RequirementDetailView({
   onSubmitGate,
   onRetry,
   onCancel,
+  onDelete,
   onSyncFeishu,
   onCreatePr,
 }: RequirementDetailViewProps) {
@@ -142,6 +145,20 @@ export function RequirementDetailView({
     }
   };
 
+  const handleDelete = async () => {
+    if (!window.confirm(`确认删除需求 ${req.code}（${req.title}）及其所有日志与归档记录吗？此操作不可恢复。`)) {
+      return;
+    }
+    setBusyAction('delete');
+    setActionError(null);
+    try {
+      await onDelete();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+      setBusyAction(null);
+    }
+  };
+
   return (
     <>
       <header className="page-header">
@@ -192,6 +209,17 @@ export function RequirementDetailView({
           >
             <CloudUpload size={14} /> {busyAction === 'sync' ? '同步中...' : '同步飞书文档'}
           </button>
+          {req.status !== 'RUNNING' && (
+            <button
+              id="btn-delete-req"
+              type="button"
+              className="btn btn-danger"
+              disabled={busyAction === 'delete'}
+              onClick={handleDelete}
+            >
+              <Trash2 size={14} /> {busyAction === 'delete' ? '删除中...' : '删除'}
+            </button>
+          )}
         </div>
       </header>
 

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import cors from '@fastify/cors';
@@ -20,6 +21,13 @@ import { registerTelegramRoutes } from './routes/telegram.js';
 import { RunnerRegistry } from './runners/registry.js';
 import { TelegramBotService } from './telegram/bot.js';
 
+function tokensMatch(expected: string, actual: string): boolean {
+  const a = Buffer.from(expected, 'utf-8');
+  const b = Buffer.from(actual, 'utf-8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 export interface ServerContext {
   app: FastifyInstance;
   repo: SdlcRepository;
@@ -34,6 +42,7 @@ export async function createServerContext(options?: {
   dbPath?: string;
   seedDemoRepo?: boolean;
   serveStatic?: boolean;
+  apiAuthToken?: string;
 }): Promise<ServerContext> {
   const db = openDatabase(options?.dbPath || ENV_CONFIG.dbPath);
   const repo = new SdlcRepository(db);
@@ -43,6 +52,7 @@ export async function createServerContext(options?: {
   engine.setFeishuSyncHook(docSync);
   const feishuBot = new FeishuBotService(repo, engine, docSync);
   const telegramBot = new TelegramBotService(repo, engine);
+  const apiAuthToken = (options?.apiAuthToken ?? ENV_CONFIG.apiAuthToken).trim();
 
   if (options?.seedDemoRepo !== false) {
     await ensureDemoRepoFromTemplate(ENV_CONFIG.demoRepoPath, ENV_CONFIG.demoRepoTemplatePath);
@@ -59,9 +69,40 @@ export async function createServerContext(options?: {
   const app = Fastify({ logger: false });
   await app.register(cors, { origin: true });
 
+  if (apiAuthToken) {
+    app.addHook('onRequest', async (request, reply) => {
+      const rawUrl = request.url || '';
+      const pathname = rawUrl.split('?')[0];
+      if (!pathname.startsWith('/api/') || pathname === '/api/health') {
+        return;
+      }
+
+      const authHeader = request.headers.authorization;
+      const bearer = typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : '';
+      const headerToken = typeof request.headers['x-api-token'] === 'string'
+        ? request.headers['x-api-token'].trim()
+        : '';
+      const queryObj = request.query as { token?: string } | undefined;
+      // EventSource cannot attach custom headers, so allow ?token= on the SSE endpoint
+      const queryToken = pathname === '/api/stream' && typeof queryObj?.token === 'string'
+        ? queryObj.token.trim()
+        : '';
+
+      const provided = bearer || headerToken || queryToken;
+      if (!provided || !tokensMatch(apiAuthToken, provided)) {
+        return reply.code(401).send({
+          error: '未授权：请提供有效的 API Token（Authorization: Bearer <token>）',
+        });
+      }
+    });
+  }
+
   app.get('/api/health', async () => ({
     status: 'ok',
     service: 'agent-sdlc',
+    authRequired: Boolean(apiAuthToken),
     feishuConfigured: feishuBot.isConfigured(),
     telegramConfigured: telegramBot.isConfigured(),
     timestamp: new Date().toISOString(),

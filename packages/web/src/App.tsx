@@ -11,7 +11,7 @@ import type {
   SseEvent,
   TelegramStatus,
 } from '@agent-sdlc/shared';
-import { api } from './api';
+import { api, getStoredApiToken, setStoredApiToken, UnauthorizedError } from './api';
 import { AgentsConfigView } from './components/AgentsConfigView';
 import { CreateReqModal } from './components/CreateReqModal';
 import { DocsArchiveView } from './components/DocsArchiveView';
@@ -38,6 +38,9 @@ export default function App() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [sseConnected, setSseConnected] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [tokenInput, setTokenInput] = useState(() => getStoredApiToken());
+  const [authNonce, setAuthNonce] = useState(0);
 
   const selectedReqIdRef = useRef<string | null>(selectedReqId);
   selectedReqIdRef.current = selectedReqId;
@@ -76,10 +79,12 @@ export default function App() {
 
   useEffect(() => {
     let mounted = true;
+    setLoadError(null);
     (async () => {
       try {
         const projRes = await api.listProjects();
         if (!mounted) return;
+        setAuthRequired(false);
         setProjects(projRes.projects);
         await Promise.all([
           refreshLists(''),
@@ -89,7 +94,10 @@ export default function App() {
           await refreshDetail(selectedReqIdRef.current);
         }
       } catch (err) {
-        if (mounted) {
+        if (!mounted) return;
+        if (err instanceof UnauthorizedError) {
+          setAuthRequired(true);
+        } else {
           setLoadError(err instanceof Error ? err.message : String(err));
         }
       }
@@ -97,30 +105,39 @@ export default function App() {
     return () => {
       mounted = false;
     };
-  }, [refreshDetail, refreshLists, refreshRunnersAndConfig]);
+  }, [refreshDetail, refreshLists, refreshRunnersAndConfig, authNonce]);
 
   useEffect(() => {
-    void refreshLists(selectedProjectId);
-  }, [selectedProjectId, refreshLists]);
+    if (authRequired) return;
+    void refreshLists(selectedProjectId).catch((err) => {
+      if (err instanceof UnauthorizedError) setAuthRequired(true);
+    });
+  }, [selectedProjectId, refreshLists, authRequired]);
 
   useEffect(() => {
+    if (authRequired) return;
     if (selectedReqId) {
       void refreshDetail(selectedReqId);
     } else {
       setSelectedDetail(null);
     }
-  }, [selectedReqId, refreshDetail]);
+  }, [selectedReqId, refreshDetail, authRequired]);
 
   // Real-time SSE subscription
   useEffect(() => {
-    const es = new EventSource('/api/stream');
+    if (authRequired) return;
+    const token = getStoredApiToken();
+    const streamUrl = token ? `/api/stream?token=${encodeURIComponent(token)}` : '/api/stream';
+    const es = new EventSource(streamUrl);
     let refreshTimer: number | null = null;
 
     const scheduleRefresh = (reqId?: string | null) => {
       if (refreshTimer !== null) return;
       refreshTimer = window.setTimeout(() => {
         refreshTimer = null;
-        void refreshLists();
+        void refreshLists().catch((err) => {
+          if (err instanceof UnauthorizedError) setAuthRequired(true);
+        });
         const activeId = selectedReqIdRef.current;
         if (activeId && (!reqId || reqId === activeId)) {
           void refreshDetail(activeId);
@@ -136,6 +153,14 @@ export default function App() {
         if (evt.type === 'ping') return;
         if (evt.type === 'connected') {
           setSseConnected(true);
+          return;
+        }
+        if (evt.type === 'requirement:deleted') {
+          if (selectedReqIdRef.current === evt.requirementId) {
+            setSelectedReqId(null);
+            setSelectedDetail(null);
+          }
+          scheduleRefresh(null);
           return;
         }
         if (evt.type === 'run:log') {
@@ -158,7 +183,7 @@ export default function App() {
       if (refreshTimer !== null) clearTimeout(refreshTimer);
       es.close();
     };
-  }, [refreshDetail, refreshLists]);
+  }, [refreshDetail, refreshLists, authRequired, authNonce]);
 
   const handleSelectTab = (tab: NavTab) => {
     setActiveTab(tab);
@@ -223,6 +248,14 @@ export default function App() {
     await Promise.all([refreshDetail(selectedReqId), refreshLists()]);
   };
 
+  const handleDelete = async () => {
+    if (!selectedReqId) return;
+    const id = selectedReqId;
+    await api.deleteRequirement(id);
+    backToKanban();
+    await refreshLists();
+  };
+
   const handleSyncFeishu = async () => {
     if (!selectedReqId) return;
     await api.syncRequirementFeishu(selectedReqId);
@@ -249,7 +282,42 @@ export default function App() {
     await refreshLists();
   };
 
+  const handleAuthSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setStoredApiToken(tokenInput);
+    setAuthRequired(false);
+    setAuthNonce((n) => n + 1);
+  };
+
   const waitingGatesCount = requirements.filter((r) => r.status === 'WAITING_GATE').length;
+
+  if (authRequired) {
+    return (
+      <div className="app-shell" style={{ alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+        <form
+          onSubmit={handleAuthSubmit}
+          className="card"
+          style={{ width: '100%', maxWidth: 420, padding: 28, display: 'flex', flexDirection: 'column', gap: 14 }}
+        >
+          <h1 className="page-title" style={{ margin: 0, fontSize: 20 }}>Agent-SDLC 访问验证</h1>
+          <p className="page-desc" style={{ margin: 0 }}>
+            服务端已启用 <code>API_AUTH_TOKEN</code> 鉴权，请输入有效的访问令牌。
+          </p>
+          <input
+            type="password"
+            className="input"
+            placeholder="输入 API_AUTH_TOKEN"
+            value={tokenInput}
+            onChange={(e) => setTokenInput(e.target.value)}
+            autoFocus
+          />
+          <button type="submit" className="btn btn-primary" disabled={!tokenInput.trim()}>
+            验证并进入工作台
+          </button>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -279,6 +347,7 @@ export default function App() {
             onSubmitGate={handleSubmitGate}
             onRetry={handleRetry}
             onCancel={handleCancel}
+            onDelete={handleDelete}
             onSyncFeishu={handleSyncFeishu}
             onCreatePr={handleCreatePr}
           />

@@ -1,0 +1,11 @@
+node_modules
+**/node_modules
+dist
+**/dist
+data
+demo-repo
+.agent-sdlc-worktrees
+.git
+.env
+*.log
+.DS_Store

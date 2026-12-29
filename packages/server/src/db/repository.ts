@@ -9,9 +9,11 @@ import type {
   GateDecision,
   GateSource,
   GateType,
+  GitHubPrStatus,
   Project,
   Requirement,
   RequirementMetadata,
+  RequirementOcrSummary,
   RequirementStage,
   RequirementStatus,
   RequirementSummary,
@@ -25,6 +27,32 @@ import type {
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+export function extractRequirementHighlights(req: Requirement): {
+  prUrl: string | null;
+  prNumber: number | null;
+  prStatus: GitHubPrStatus | null;
+  ocrSummary: RequirementOcrSummary | null;
+} {
+  const pr = req.metadata?.githubPr;
+  const ocr = req.metadata?.openCodeReview;
+  return {
+    prUrl: pr?.url ?? null,
+    prNumber: typeof pr?.number === 'number' ? pr.number : null,
+    prStatus: pr?.status ?? null,
+    ocrSummary: ocr
+      ? {
+          engine: ocr.engine,
+          verdict: ocr.verdict,
+          coverageRate: ocr.coverageRate,
+          reviewedFiles: ocr.reviewedFiles,
+          totalFiles: ocr.totalFiles,
+          hardBlocked: Boolean(ocr.hardBlocked),
+          findingsCount: Array.isArray(ocr.findings) ? ocr.findings.length : 0,
+        }
+      : null,
+  };
 }
 
 function newId(prefix: string): string {
@@ -194,11 +222,19 @@ export class SdlcRepository {
       const req = this.mapRequirement(row);
       return {
         ...req,
+        ...extractRequirementHighlights(req),
         pendingGate: this.getPendingGate(req.id),
         artifactCount: Number(row.artifact_count ?? 0),
         runCount: Number(row.run_count ?? 0),
       };
     });
+  }
+
+  deleteRequirement(idOrCode: string): Requirement | null {
+    const existing = this.getRequirement(idOrCode);
+    if (!existing) return null;
+    this.db.prepare('DELETE FROM requirements WHERE id = ?').run(existing.id);
+    return existing;
   }
 
   updateRequirement(

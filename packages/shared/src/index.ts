@@ -326,10 +326,24 @@ export interface Requirement {
   completedAt: string | null;
 }
 
+export interface RequirementOcrSummary {
+  engine: OpenCodeReviewMeta['engine'];
+  verdict: OpenCodeReviewMeta['verdict'];
+  coverageRate: number;
+  reviewedFiles: number;
+  totalFiles: number;
+  hardBlocked: boolean;
+  findingsCount: number;
+}
+
 export interface RequirementSummary extends Requirement {
   pendingGate: ReviewGate | null;
   artifactCount: number;
   runCount: number;
+  prUrl: string | null;
+  prNumber: number | null;
+  prStatus: GitHubPrStatus | null;
+  ocrSummary: RequirementOcrSummary | null;
 }
 
 export interface StageRun {
@@ -420,6 +434,10 @@ export interface RequirementDetail {
   feishuSyncs: FeishuSyncRecord[];
   latestDiff: string;
   feishuCardPreview: Record<string, unknown>;
+  prUrl?: string | null;
+  prNumber?: number | null;
+  prStatus?: GitHubPrStatus | null;
+  ocrSummary?: RequirementOcrSummary | null;
 }
 
 export interface AgentRoleConfig {
@@ -511,6 +529,7 @@ export type SseEvent =
   | { type: 'connected'; timestamp: string }
   | { type: 'ping'; timestamp: string }
   | { type: 'requirement:updated'; requirementId: string; requirement: Requirement }
+  | { type: 'requirement:deleted'; requirementId: string }
   | { type: 'run:started'; requirementId: string; run: StageRun }
   | { type: 'run:log'; requirementId: string; log: RunLogEntry }
   | { type: 'run:finished'; requirementId: string; run: StageRun }

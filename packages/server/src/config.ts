@@ -36,6 +36,7 @@ export const ENV_CONFIG = {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean),
+  apiAuthToken: (process.env.API_AUTH_TOKEN || '').trim(),
 };
 
 const REQUIRED_ROLES: AgentRole[] = [

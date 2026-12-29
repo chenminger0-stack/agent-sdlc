@@ -14,15 +14,50 @@ import type {
   TelegramStatus,
 } from '@agent-sdlc/shared';
 
+const API_TOKEN_STORAGE_KEY = 'agent_sdlc_api_token';
+
+export function getStoredApiToken(): string {
+  try {
+    return window.localStorage.getItem(API_TOKEN_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setStoredApiToken(token: string): void {
+  try {
+    const trimmed = token.trim();
+    if (trimmed) {
+      window.localStorage.setItem(API_TOKEN_STORAGE_KEY, trimmed);
+    } else {
+      window.localStorage.removeItem(API_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export class UnauthorizedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnauthorizedError';
+  }
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const token = getStoredApiToken();
   const res = await fetch(url, {
+    ...init,
     headers: {
       ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers ?? {}),
     },
-    ...init,
   });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (res.status === 401) {
+    throw new UnauthorizedError(data.error || '需要有效的 API Token');
+  }
   if (!res.ok) {
     throw new Error(data.error || `请求失败 (${res.status})`);
   }
@@ -85,6 +120,12 @@ export const api = {
     request<{ ok: boolean }>(`/api/requirements/${encodeURIComponent(id)}/cancel`, {
       method: 'POST',
     }),
+
+  deleteRequirement: (id: string, force = false) =>
+    request<{ ok: boolean; deleted: { id: string; code: string; title: string } }>(
+      `/api/requirements/${encodeURIComponent(id)}${force ? '?force=true' : ''}`,
+      { method: 'DELETE' },
+    ),
 
   syncRequirementFeishu: (id: string) =>
     request<{ records: FeishuSyncRecord[] }>(`/api/requirements/${encodeURIComponent(id)}/sync-feishu`, {

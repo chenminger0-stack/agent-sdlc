@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { createServerContext } from '../app.js';
 import { openDatabase } from '../db/database.js';
 import { SdlcRepository } from '../db/repository.js';
 import { safeTruncateMarkdown } from '../feishu/cards.js';
@@ -712,3 +713,154 @@ describe('Full end-to-end closed-loop SDLC integration', () => {
     }
   });
 });
+
+describe('API highlights, delete route, and optional token auth', () => {
+  it('exposes prUrl/prNumber/prStatus/ocrSummary and supports safe deletion', async () => {
+    const tmpRepo = createTempGitRepo();
+    const tmpDbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-sdlc-api-test-'));
+    const dbPath = path.join(tmpDbDir, 'test.db');
+    const ctx = await createServerContext({
+      dbPath,
+      seedDemoRepo: false,
+      serveStatic: false,
+      apiAuthToken: '',
+    });
+
+    try {
+      const project = ctx.repo.createProject({
+        name: 'API Test Project',
+        repoPath: tmpRepo,
+        baseBranch: 'main',
+      });
+      const req = ctx.repo.createRequirement({
+        projectId: project.id,
+        title: 'test highlight mapping',
+        description: 'verify top-level prUrl and ocrSummary',
+        metadata: {
+          githubPr: {
+            status: 'MERGED',
+            number: 42,
+            url: 'https://github.com/example/repo/pull/42',
+            repoFullName: 'example/repo',
+            title: 'PR 42',
+            body: 'body',
+            headBranch: 'feat/test',
+            baseBranch: 'main',
+            note: 'merged',
+            updatedAt: new Date().toISOString(),
+          },
+          openCodeReview: {
+            engine: 'ocr-delegate+agent',
+            ocrCliVersion: 'v1.15.2',
+            mode: 'range',
+            round: 1,
+            totalFiles: 4,
+            reviewedFiles: 4,
+            skippedFiles: 0,
+            coverageRate: 100,
+            excludedFiles: [],
+            ruleGroups: [],
+            findings: [],
+            severityCounts: { critical: 0, high: 0, medium: 0, low: 0 },
+            hardBlocked: false,
+            verdict: 'APPROVED',
+            generatedAt: new Date().toISOString(),
+          },
+        },
+      });
+
+      const listRes = await ctx.app.inject({ method: 'GET', url: '/api/requirements' });
+      assert.equal(listRes.statusCode, 200);
+      const listBody = listRes.json() as { requirements: Array<Record<string, unknown>> };
+      const item = listBody.requirements.find((r) => r.id === req.id)!;
+      assert.equal(item.prUrl, 'https://github.com/example/repo/pull/42');
+      assert.equal(item.prNumber, 42);
+      assert.equal(item.prStatus, 'MERGED');
+      assert.deepEqual(item.ocrSummary, {
+        engine: 'ocr-delegate+agent',
+        verdict: 'APPROVED',
+        coverageRate: 100,
+        reviewedFiles: 4,
+        totalFiles: 4,
+        hardBlocked: false,
+        findingsCount: 0,
+      });
+
+      const detailRes = await ctx.app.inject({ method: 'GET', url: `/api/requirements/${req.id}` });
+      assert.equal(detailRes.statusCode, 200);
+      const detailBody = detailRes.json() as Record<string, unknown>;
+      assert.equal(detailBody.prUrl, 'https://github.com/example/repo/pull/42');
+      assert.equal(detailBody.prNumber, 42);
+
+      // Guard against deleting RUNNING requirement without force
+      ctx.repo.updateRequirement(req.id, { status: 'RUNNING' });
+      const busyDel = await ctx.app.inject({ method: 'DELETE', url: `/api/requirements/${req.id}` });
+      assert.equal(busyDel.statusCode, 409);
+
+      // Allow deleting once not RUNNING
+      ctx.repo.updateRequirement(req.id, { status: 'CANCELLED' });
+      const delRes = await ctx.app.inject({ method: 'DELETE', url: `/api/requirements/${req.id}` });
+      assert.equal(delRes.statusCode, 200);
+      assert.equal(ctx.repo.getRequirement(req.id), null);
+
+      const missingDel = await ctx.app.inject({ method: 'DELETE', url: `/api/requirements/${req.id}` });
+      assert.equal(missingDel.statusCode, 404);
+    } finally {
+      await ctx.app.close();
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
+      fs.rmSync(tmpDbDir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces API_AUTH_TOKEN when configured while keeping /api/health public', async () => {
+    const tmpDbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-sdlc-auth-test-'));
+    const dbPath = path.join(tmpDbDir, 'test.db');
+    const ctx = await createServerContext({
+      dbPath,
+      seedDemoRepo: false,
+      serveStatic: false,
+      apiAuthToken: 'super-secret-token',
+    });
+
+    try {
+      const health = await ctx.app.inject({ method: 'GET', url: '/api/health' });
+      assert.equal(health.statusCode, 200);
+      assert.equal((health.json() as { authRequired: boolean }).authRequired, true);
+
+      const noAuth = await ctx.app.inject({ method: 'GET', url: '/api/requirements' });
+      assert.equal(noAuth.statusCode, 401);
+
+      const wrongAuth = await ctx.app.inject({
+        method: 'GET',
+        url: '/api/requirements',
+        headers: { authorization: 'Bearer wrong-token' },
+      });
+      assert.equal(wrongAuth.statusCode, 401);
+
+      const bearerOk = await ctx.app.inject({
+        method: 'GET',
+        url: '/api/requirements',
+        headers: { authorization: 'Bearer super-secret-token' },
+      });
+      assert.equal(bearerOk.statusCode, 200);
+
+      const headerOk = await ctx.app.inject({
+        method: 'GET',
+        url: '/api/requirements',
+        headers: { 'x-api-token': 'super-secret-token' },
+      });
+      assert.equal(headerOk.statusCode, 200);
+
+      // Query token only allowed on SSE stream, rejected on normal REST routes
+      const restQueryDenied = await ctx.app.inject({
+        method: 'GET',
+        url: '/api/requirements?token=super-secret-token',
+      });
+      assert.equal(restQueryDenied.statusCode, 401);
+    } finally {
+      await ctx.app.close();
+      fs.rmSync(tmpDbDir, { recursive: true, force: true });
+    }
+  });
+});
+

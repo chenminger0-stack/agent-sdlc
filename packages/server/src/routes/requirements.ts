@@ -1,10 +1,12 @@
+import fs from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import type { GateDecision, GateSource, RequirementDetail } from '@agent-sdlc/shared';
 import { getAgentsConfig } from '../config.js';
-import type { SdlcRepository } from '../db/repository.js';
+import { extractRequirementHighlights, type SdlcRepository } from '../db/repository.js';
+import { eventBus } from '../events/eventBus.js';
 import type { FeishuBotService } from '../feishu/bot.js';
 import type { FeishuDocSyncService } from '../feishu/docSync.js';
-import { getBranchDiffFromRepo, getCommitDiff, getDiff } from '../git/worktree.js';
+import { cleanupWorktreeOnly, getBranchDiffFromRepo, getCommitDiff, getDiff } from '../git/worktree.js';
 import type { AgentSdlcEngine } from '../orchestrator/engine.js';
 
 export function registerRequirementRoutes(
@@ -103,6 +105,7 @@ export function registerRequirementRoutes(
       feishuSyncs: repo.listFeishuSyncs(requirement.id, 40),
       latestDiff,
       feishuCardPreview: feishuBot.buildPreviewCardForRequirement(requirement),
+      ...extractRequirementHighlights(requirement),
     };
     return detail;
   });
@@ -178,5 +181,38 @@ export function registerRequirementRoutes(
     if (!req) return reply.code(404).send({ error: '需求单不存在' });
     const githubPr = await engine.syncGitHubPr(req.id);
     return { githubPr, requirement: repo.getRequirement(req.id)! };
+  });
+
+  app.delete('/api/requirements/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const query = (request.query ?? {}) as { force?: string };
+    const req = repo.getRequirement(id);
+    if (!req) return reply.code(404).send({ error: '需求单不存在' });
+
+    if (req.status === 'RUNNING' && query.force !== 'true') {
+      return reply.code(409).send({ error: '需求正在执行中，请先终止执行或传入 ?force=true' });
+    }
+
+    if (req.status === 'RUNNING') {
+      try {
+        await engine.cancelRequirement(req.id);
+      } catch {
+        // best-effort cancel before forced delete
+      }
+    }
+
+    const project = repo.getProject(req.projectId);
+    if (project && req.worktreePath && fs.existsSync(req.worktreePath)) {
+      try {
+        await cleanupWorktreeOnly(project.repoPath, req.worktreePath);
+      } catch {
+        // ignore stale worktree cleanup failure during delete
+      }
+    }
+
+    const deleted = repo.deleteRequirement(req.id);
+    if (!deleted) return reply.code(404).send({ error: '需求单不存在' });
+    eventBus.emitEvent({ type: 'requirement:deleted', requirementId: deleted.id });
+    return { ok: true, deleted: { id: deleted.id, code: deleted.code, title: deleted.title } };
   });
 }
